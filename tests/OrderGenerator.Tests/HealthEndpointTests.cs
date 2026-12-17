@@ -7,7 +7,7 @@ public class HealthEndpointTests(WebApplicationFactory<Program> factory)
     : IClassFixture<WebApplicationFactory<Program>>
 {
     [Fact]
-    public async Task GetHealth_ReturnsOkWithHealthyBody()
+    public async Task GivenRunningApplication_WhenGettingHealth_ThenReturnsOkWithHealthyBody()
     {
         using var client = factory.CreateClient();
 

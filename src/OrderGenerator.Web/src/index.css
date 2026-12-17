@@ -1,0 +1,246 @@
+:root {
+  --color-text: #1f2933;
+  --color-muted: #52606d;
+  --color-border: #cbd2d9;
+  --color-surface: #ffffff;
+  --color-background: #f5f7fa;
+  --color-primary: #1d4ed8;
+  --color-primary-hover: #1e40af;
+  --color-focus: #f59e0b;
+  --color-error: #b91c1c;
+  --success-bg: #ecfdf5;
+  --success-border: #047857;
+  --danger-bg: #fef2f2;
+  --danger-border: #b91c1c;
+  --warning-bg: #fffbeb;
+  --warning-border: #b45309;
+  --neutral-bg: #f1f5f9;
+  --neutral-border: #475569;
+
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  line-height: 1.5;
+  color: var(--color-text);
+  background: var(--color-background);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+h1,
+h2 {
+  margin: 0 0 1rem;
+  line-height: 1.2;
+}
+
+h1 {
+  font-size: 1.75rem;
+}
+
+h2 {
+  font-size: 1.15rem;
+}
+
+.page {
+  max-width: 64rem;
+  margin: 0 auto;
+  padding: 1.5rem 1rem 3rem;
+}
+
+.page-header {
+  margin-bottom: 1.5rem;
+}
+
+.simulation-notice {
+  margin: 0;
+  padding: 0.75rem 1rem;
+  border-left: 4px solid var(--warning-border);
+  background: var(--warning-bg);
+  border-radius: 4px;
+}
+
+.layout {
+  display: grid;
+  gap: 1.5rem;
+}
+
+@media (min-width: 48rem) {
+  .layout {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    align-items: start;
+  }
+}
+
+.panel {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  padding: 1.25rem;
+}
+
+.order-form {
+  display: grid;
+  gap: 1rem;
+}
+
+.field {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.field > label,
+.field > legend {
+  font-weight: 600;
+  padding: 0;
+}
+
+select,
+input[type='text'] {
+  font: inherit;
+  width: 100%;
+  padding: 0.55rem 0.65rem;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: var(--color-surface);
+  color: inherit;
+}
+
+[aria-invalid='true'] select,
+select[aria-invalid='true'],
+input[aria-invalid='true'] {
+  border-color: var(--color-error);
+  border-width: 2px;
+}
+
+.side-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.25rem;
+}
+
+.side-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.side-option input {
+  width: 1.1rem;
+  height: 1.1rem;
+}
+
+.hint {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--color-muted);
+}
+
+.field-error {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--color-error);
+}
+
+.field-error:not(:empty)::before {
+  content: 'Erro: ';
+}
+
+.submit {
+  font: inherit;
+  font-weight: 600;
+  justify-self: start;
+  padding: 0.65rem 1.5rem;
+  border: 0;
+  border-radius: 6px;
+  background: var(--color-primary);
+  color: #ffffff;
+  cursor: pointer;
+}
+
+.submit:hover:not(:disabled) {
+  background: var(--color-primary-hover);
+}
+
+.submit:disabled {
+  opacity: 0.7;
+  cursor: progress;
+}
+
+:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.result-empty,
+.result-pending {
+  margin: 0;
+  color: var(--color-muted);
+}
+
+.result-card {
+  border-left: 4px solid var(--neutral-border);
+  background: var(--neutral-bg);
+  border-radius: 4px;
+  padding: 0.85rem 1rem;
+}
+
+.result-card p {
+  margin: 0 0 0.5rem;
+}
+
+.result-label {
+  font-size: 1.05rem;
+}
+
+.tone-success {
+  border-color: var(--success-border);
+  background: var(--success-bg);
+}
+
+.tone-danger {
+  border-color: var(--danger-border);
+  background: var(--danger-bg);
+}
+
+.tone-warning {
+  border-color: var(--warning-border);
+  background: var(--warning-bg);
+}
+
+.result-details {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 0.75rem;
+  margin: 0.5rem 0 0;
+}
+
+.result-details dt {
+  font-weight: 600;
+}
+
+.result-details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.order-id {
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  font-size: 0.9rem;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .submit {
+    transition: background-color 0.15s ease;
+  }
+}

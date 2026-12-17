@@ -6,9 +6,11 @@ Duas aplicações C# independentes que trocarão ordens via FIX 4.4: o OrderGene
 
 ## Estado atual
 
-Apenas o bootstrap inicial. Comunicação FIX, formulário de ordens e regras de exposição **ainda não foram implementados**.
+Em desenvolvimento. Comunicação FIX e regras de exposição **ainda não foram implementadas**: o processamento das ordens é **simulado**.
 
-- OrderGenerator: aplicação ASP.NET Core mínima que expõe `GET /health` (retorna `Healthy`).
+- OrderGenerator: aplicação ASP.NET Core que expõe `GET /health` (retorna `Healthy`) e `POST /api/orders`, que valida a ordem e a submete a um **processamento simulado** (nenhuma ordem é enviada a outro sistema).
+- OrderGenerator.Web: frontend React com formulário de nova ordem que consome `POST /api/orders` e apresenta o resultado (aceita, rejeitada, dados inválidos, indisponível, resultado desconhecido ou falha). Exibe aviso de modo simulado.
+- Documentação da API com OpenAPI e Swagger UI (somente em Development).
 - OrderAccumulator: host Worker Service que inicia e encerra de forma graciosa; ainda sem processamento.
 
 ## Tecnologias
@@ -16,21 +18,28 @@ Apenas o bootstrap inicial. Comunicação FIX, formulário de ordens e regras de
 - C# / .NET 10 (SDK fixado via `global.json`, com roll forward para a feature band mais recente)
 - ASP.NET Core (OrderGenerator)
 - .NET Generic Host / Worker Service (OrderAccumulator)
+- Microsoft.AspNetCore.OpenApi 10.0.16 (documento OpenAPI) e Swashbuckle.AspNetCore.SwaggerUI 10.3.1 (interface Swagger UI)
 - xUnit, Microsoft.AspNetCore.Mvc.Testing (testes)
+- Frontend: React 19, TypeScript, Vite 8 e oxlint (lint), com npm; CSS simples e hooks nativos, sem bibliotecas de runtime adicionais
+- Testes de frontend: Vitest, Testing Library (React, user-event, jest-dom) e jsdom
 
 ## Estrutura
 
 ```
 FlowaChallenge.sln
 src/OrderGenerator/           Aplicação ASP.NET Core
+src/OrderGenerator.Web/       Frontend React + TypeScript (Vite)
 src/OrderAccumulator/         Aplicação Worker Service
 tests/OrderGenerator.Tests/   Testes xUnit do OrderGenerator
 tests/OrderAccumulator.Tests/ Testes xUnit do OrderAccumulator (ainda sem testes)
+compose.yaml                  Execução local de todos os serviços com Docker Compose
 ```
 
 ## Pré-requisitos
 
 - .NET SDK 10.0.100 ou superior na linha 10.0
+- Node.js 20.19+ ou 22.12+ (testado com 24.22.1) e npm (testado com 11.19.1), para o frontend
+- Opcional: Docker com Docker Compose (testado com Docker 29.9 e Compose v5.7), para executar tudo de uma vez
 
 ## Build e testes
 
@@ -40,7 +49,44 @@ dotnet build FlowaChallenge.sln --no-restore
 dotnet test FlowaChallenge.sln --no-build
 ```
 
+Frontend:
+
+```bash
+cd src/OrderGenerator.Web
+npm ci
+npm run lint
+npm test
+npm run build
+```
+
+Os testes do frontend ficam em `src/OrderGenerator.Web/tests/` (estrutura espelhando `src/`) e cobrem as regras de validação e máscaras, o cliente da API (com `fetch` simulado) e os componentes e estados da tela. O `npm test` executa `scripts/test.mjs`, que inicia o Vitest com a letra da unidade em maiúsculo: no Windows, um terminal aberto em `c:\...` faria o Vitest carregar duas cópias do seu runner e todas as suítes falhariam.
+
 ## Execução
+
+### Todos os serviços com Docker Compose (desenvolvimento local)
+
+Na raiz do repositório:
+
+```bash
+docker compose up --build
+```
+
+Sobe três serviços: `orderaccumulator` (Worker Service), `ordergenerator` (API em Development, com processamento simulado) e `web` (frontend no servidor de desenvolvimento do Vite, com o proxy `/api` apontando para a API dentro da rede do compose). As portas ficam acessíveis apenas em `127.0.0.1`:
+
+- Frontend: http://localhost:5173
+- API: http://localhost:5077 (`/health`, `/api/orders`, `/swagger`)
+
+O resultado simulado é escolhido por variáveis de ambiente (padrão `Accepted` e 800 ms). Por exemplo, em Bash:
+
+```bash
+ORDER_SIMULATION_OUTCOME=Rejected docker compose up --build
+```
+
+No PowerShell: `$env:ORDER_SIMULATION_OUTCOME='Timeout'; docker compose up --build` (remova depois com `Remove-Item Env:ORDER_SIMULATION_OUTCOME`). Valores: `Accepted`, `Rejected`, `Unavailable`, `Timeout`; o atraso é definido por `ORDER_SIMULATION_DELAY_MS`.
+
+Para encerrar: `Ctrl+C` e `docker compose down`. As imagens copiam o código no build: após alterar o código, execute novamente com `--build`. Para ciclos rápidos com recarga automática, use a execução individual abaixo. Não é possível usar as duas formas ao mesmo tempo, pois ambas usam as portas 5077 e 5173.
+
+### Execução individual
 
 OrderGenerator (escuta em `http://localhost:5077` com o perfil de inicialização padrão):
 
@@ -48,6 +94,49 @@ OrderGenerator (escuta em `http://localhost:5077` com o perfil de inicializaçã
 dotnet run --project src/OrderGenerator
 curl http://localhost:5077/health
 ```
+
+### API de ordens (simulada)
+
+```bash
+curl -X POST http://localhost:5077/api/orders \
+  -H "Content-Type: application/json" \
+  -d '{"symbol":"PETR4","side":"Buy","quantity":1000,"price":35.50}'
+```
+
+Campos: `symbol` (`PETR4`, `VALE3`, `VIIA4`), `side` (`Buy`, `Sell`), `quantity` (inteiro de 1 a 99999) e `price` (0.01 a 999.99, múltiplo de 0.01). Enums são aceitos somente pelo nome (sem diferenciar maiúsculas/minúsculas) e números somente como números JSON. O preço nunca é arredondado: um número que não pode ser representado exatamente (por exemplo, com precisão além de 28 dígitos) é recusado. Propriedades repetidas no mesmo corpo, inclusive com caixa diferente, também são recusadas.
+
+| Status | Significado |
+|---|---|
+| 200 | Ordem respondida: `status` `Accepted` ou `Rejected`, com `orderId` e `message` |
+| 400 | Requisição inválida (ValidationProblemDetails). `errors` usa o nome do campo: `<Campo> is required.` (ausente ou `null`), `<Campo> has an invalid value.` (valor que não pode ser lido) ou a mensagem da regra violada; problemas no corpo inteiro usam a chave `body` |
+| 503 | Serviço indisponível; a ordem não foi enviada |
+| 504 | Resultado desconhecido (`orderId` incluído); não reenviar sem confirmar o resultado |
+| 500 | Falha técnica genérica, sem detalhes internos |
+
+O resultado simulado é definido localmente em `src/OrderGenerator/appsettings.Development.json` (seção `OrderSimulation`): `Outcome` = `Accepted`, `Rejected`, `Unavailable` ou `Timeout`, e `DelayMilliseconds` (0 a 10000). Também é possível sobrescrever por variável de ambiente, por exemplo `OrderSimulation__Outcome=Rejected`. A simulação só funciona no ambiente `Development`; em outros ambientes a API responde 503.
+
+### Frontend
+
+Com o OrderGenerator em execução (porta 5077), em outro terminal:
+
+```bash
+cd src/OrderGenerator.Web
+npm ci
+npm run dev
+```
+
+Acesse http://localhost:5173. Em desenvolvimento, o Vite encaminha `/api` para `http://localhost:5077` (proxy local, sem CORS). O formulário valida os campos durante a digitação e antes do envio, e a API continua sendo a autoridade das validações. A quantidade aceita somente dígitos (até 99.999); letras, sinais e separadores decimais são recusados com uma mensagem. O preço usa máscara com vírgula automática, preenchida da direita para a esquerda (digitar `3550` resulta em `35,50`), até 999,99; ao colar, valores como `35.5` ou `35,5` viram `35,50` e textos inválidos são recusados. Nenhum valor é arredondado ou alterado silenciosamente. O botão fica bloqueado durante o envio e não há reenvio automático: em resultado desconhecido ou falha, a tela orienta a não reenviar sem confirmar o resultado. Com o backend parado, o proxy responde 502 e a tela mostra falha técnica.
+
+Para ver os demais resultados, reinicie o backend com outro cenário (`OrderSimulation__Outcome`, descrito acima).
+
+### Documentação da API (somente Development)
+
+Com o OrderGenerator em execução pelo perfil padrão (ambiente Development):
+
+- Swagger UI: http://localhost:5077/swagger
+- Documento OpenAPI 3.1: http://localhost:5077/openapi/v1.json
+
+O documento descreve os campos obrigatórios, enums textuais, limites (`minimum`, `maximum`, `multipleOf: 0.01`), um exemplo de requisição e as respostas 200, 400, 415, 500, 503 e 504. Fora de Development, essas rotas retornam 404.
 
 OrderAccumulator (encerre com Ctrl+C):
 

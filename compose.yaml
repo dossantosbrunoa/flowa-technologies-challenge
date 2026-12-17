@@ -1,0 +1,35 @@
+# Local development only: runs the OrderAccumulator, the OrderGenerator API (simulated order
+# processing, Development environment) and the frontend with a single command.
+#   docker compose up --build
+# Choose the simulated result with ORDER_SIMULATION_OUTCOME (Accepted, Rejected, Unavailable, Timeout).
+# Ports are bound to 127.0.0.1 only.
+name: flowa-challenge
+
+services:
+  orderaccumulator:
+    build:
+      context: .
+      dockerfile: src/OrderAccumulator/Dockerfile
+    environment:
+      DOTNET_ENVIRONMENT: Development
+
+  ordergenerator:
+    build:
+      context: .
+      dockerfile: src/OrderGenerator/Dockerfile
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      OrderSimulation__Outcome: ${ORDER_SIMULATION_OUTCOME:-Accepted}
+      OrderSimulation__DelayMilliseconds: ${ORDER_SIMULATION_DELAY_MS:-800}
+    ports:
+      - "127.0.0.1:5077:8080"
+
+  web:
+    build:
+      context: src/OrderGenerator.Web
+    environment:
+      API_PROXY_TARGET: http://ordergenerator:8080
+    ports:
+      - "127.0.0.1:5173:5173"
+    depends_on:
+      - ordergenerator
