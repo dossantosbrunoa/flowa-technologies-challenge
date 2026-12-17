@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Mvc.Testing;
 using OrderGenerator.Application.Orders;
 using OrderGenerator.Domain.Orders;
 using OrderGenerator.Tests.Application.Orders;
@@ -10,8 +9,8 @@ using OrderGenerator.Tests.Controllers;
 
 namespace OrderGenerator.Tests;
 
-public class OpenApiDocumentTests(WebApplicationFactory<Program> factory)
-    : IClassFixture<WebApplicationFactory<Program>>
+public class OpenApiDocumentTests(OrderGeneratorFactory factory)
+    : IClassFixture<OrderGeneratorFactory>
 {
     private const string DocumentRoute = "/openapi/v1.json";
 

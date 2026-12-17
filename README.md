@@ -6,18 +6,20 @@ Duas aplicações C# independentes que trocarão ordens via FIX 4.4: o OrderGene
 
 ## Estado atual
 
-Em desenvolvimento. Comunicação FIX e regras de exposição **ainda não foram implementadas**: o processamento das ordens é **simulado**.
+Em desenvolvimento. A **sessão FIX 4.4** entre as aplicações já é estabelecida (Logon, Heartbeat, reconexão e Logout), mas **nenhuma ordem trafega por ela ainda**: o processamento das ordens continua **simulado** e as regras de exposição não foram implementadas.
 
 - OrderGenerator: aplicação ASP.NET Core que expõe `GET /health` (retorna `Healthy`) e `POST /api/orders`, que valida a ordem e a submete a um **processamento simulado** (nenhuma ordem é enviada a outro sistema).
 - OrderGenerator.Web: frontend React com formulário de nova ordem que consome `POST /api/orders` e apresenta o resultado (aceita, rejeitada, dados inválidos, indisponível, resultado desconhecido ou falha). Exibe aviso de modo simulado.
 - Documentação da API com OpenAPI e Swagger UI (somente em Development).
-- OrderAccumulator: host Worker Service que inicia e encerra de forma graciosa; ainda sem processamento.
+- OrderAccumulator: Worker Service que aceita a sessão FIX (acceptor) do OrderGenerator; mensagens de aplicação, inclusive ordens, ainda são recusadas (BusinessMessageReject).
+- Sessão FIX: o OrderGenerator (initiator) conecta-se ao OrderAccumulator (acceptor) via QuickFIX/n. Cada aplicação inicia sem depender da outra; o initiator tenta conectar a cada 5 s até conseguir e reconecta sozinho após quedas. Ao encerrar, cada lado envia Logout antes de desconectar.
 
 ## Tecnologias
 
 - C# / .NET 10 (SDK fixado via `global.json`, com roll forward para a feature band mais recente)
 - ASP.NET Core (OrderGenerator)
 - .NET Generic Host / Worker Service (OrderAccumulator)
+- QuickFIX/n 1.14.1 (`QuickFIXn.Core` e `QuickFIXn.FIX44`), FIX 4.4, nas duas aplicações
 - Microsoft.AspNetCore.OpenApi 10.0.16 (documento OpenAPI) e Swashbuckle.AspNetCore.SwaggerUI 10.3.1 (interface Swagger UI)
 - xUnit, Microsoft.AspNetCore.Mvc.Testing (testes)
 - Frontend: React 19, TypeScript, Vite 8 e oxlint (lint), com npm; CSS simples e hooks nativos, sem bibliotecas de runtime adicionais
@@ -31,7 +33,7 @@ src/OrderGenerator/           Aplicação ASP.NET Core
 src/OrderGenerator.Web/       Frontend React + TypeScript (Vite)
 src/OrderAccumulator/         Aplicação Worker Service
 tests/OrderGenerator.Tests/   Testes xUnit do OrderGenerator
-tests/OrderAccumulator.Tests/ Testes xUnit do OrderAccumulator (ainda sem testes)
+tests/OrderAccumulator.Tests/ Testes xUnit do OrderAccumulator
 compose.yaml                  Execução local de todos os serviços com Docker Compose
 ```
 
@@ -59,6 +61,8 @@ npm test
 npm run build
 ```
 
+Os testes da sessão FIX sobem uma contraparte QuickFIX/n dentro do próprio projeto de teste, em portas livres e com intervalos de 1 s, e cobrem Logon, Heartbeat, reconexão, inicialização sem contraparte e Logout no encerramento; a validação da seção `Fix` também é testada nas duas aplicações. Os testes HTTP do OrderGenerator removem o initiator FIX, para não tentar conectar em `127.0.0.1:9878`.
+
 Os testes do frontend ficam em `src/OrderGenerator.Web/tests/` (estrutura espelhando `src/`) e cobrem as regras de validação e máscaras, o cliente da API (com `fetch` simulado) e os componentes e estados da tela. O `npm test` executa `scripts/test.mjs`, que inicia o Vitest com a letra da unidade em maiúsculo: no Windows, um terminal aberto em `c:\...` faria o Vitest carregar duas cópias do seu runner e todas as suítes falhariam.
 
 ## Execução
@@ -71,10 +75,12 @@ Na raiz do repositório:
 docker compose up --build
 ```
 
-Sobe três serviços: `orderaccumulator` (Worker Service), `ordergenerator` (API em Development, com processamento simulado) e `web` (frontend no servidor de desenvolvimento do Vite, com o proxy `/api` apontando para a API dentro da rede do compose). As portas ficam acessíveis apenas em `127.0.0.1`:
+Sobe três serviços: `orderaccumulator` (Worker Service, acceptor FIX), `ordergenerator` (API em Development, com processamento simulado) e `web` (frontend no servidor de desenvolvimento do Vite, com o proxy `/api` apontando para a API dentro da rede do compose). As portas ficam acessíveis apenas em `127.0.0.1`:
 
 - Frontend: http://localhost:5173
 - API: http://localhost:5077 (`/health`, `/api/orders`, `/swagger`)
+
+A sessão FIX usa a rede interna do compose (`ordergenerator` conecta em `orderaccumulator:9878`); a porta 9878 não é publicada no host. Os logs de cada serviço (`docker compose logs ordergenerator`) mostram o Logon e o Logout da sessão.
 
 O resultado simulado é escolhido por variáveis de ambiente (padrão `Accepted` e 800 ms). Por exemplo, em Bash:
 
@@ -94,6 +100,28 @@ OrderGenerator (escuta em `http://localhost:5077` com o perfil de inicializaçã
 dotnet run --project src/OrderGenerator
 curl http://localhost:5077/health
 ```
+
+OrderAccumulator, em outro terminal (encerre com Ctrl+C):
+
+```bash
+dotnet run --project src/OrderAccumulator
+```
+
+As duas aplicações podem ser iniciadas em qualquer ordem. Enquanto o OrderAccumulator não estiver disponível, a API funciona normalmente e o log do OrderGenerator registra a cada tentativa um erro `Connection failed` do QuickFIX/n. Quando ambos estão no ar, os logs mostram `FIX session ... logged on`.
+
+### Configuração da sessão FIX
+
+Seção `Fix` do `appsettings.json` de cada aplicação, que pode ser sobrescrita por variáveis de ambiente (por exemplo, `Fix__Host=orderaccumulator`):
+
+| Aplicação | Chave | Padrão |
+|---|---|---|
+| OrderGenerator | `Host` / `Port` | `127.0.0.1` / `9878` |
+| OrderGenerator | `SenderCompId` / `TargetCompId` | `ORDER_GENERATOR` / `ORDER_ACCUMULATOR` |
+| OrderGenerator | `HeartbeatIntervalSeconds` / `ReconnectIntervalSeconds` | `15` / `5` |
+| OrderAccumulator | `AcceptHost` / `Port` | `127.0.0.1` / `9878` |
+| OrderAccumulator | `SenderCompId` / `TargetCompId` | `ORDER_ACCUMULATOR` / `ORDER_GENERATOR` |
+
+O acceptor adota o intervalo de heartbeat proposto pelo initiator no Logon. Configuração inválida impede a inicialização com uma mensagem indicando a chave. Os números de sequência ficam em memória e são reiniciados a cada Logon (decisão temporária; ver `docs/ARCHITECTURE.md`). Os logs internos do QuickFIX/n (categoria `QuickFix`) aparecem só a partir de `Warning`, o que mantém as mensagens FIX brutas fora dos logs padrão.
 
 ### API de ordens (simulada)
 
@@ -137,12 +165,6 @@ Com o OrderGenerator em execução pelo perfil padrão (ambiente Development):
 - Documento OpenAPI 3.1: http://localhost:5077/openapi/v1.json
 
 O documento descreve os campos obrigatórios, enums textuais, limites (`minimum`, `maximum`, `multipleOf: 0.01`), um exemplo de requisição e as respostas 200, 400, 415, 500, 503 e 504. Fora de Development, essas rotas retornam 404.
-
-OrderAccumulator (encerre com Ctrl+C):
-
-```bash
-dotnet run --project src/OrderAccumulator
-```
 
 ## Finalização e Instruções para a Apresentação
 

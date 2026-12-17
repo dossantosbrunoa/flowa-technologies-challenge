@@ -2,7 +2,9 @@
 # processing, Development environment) and the frontend with a single command.
 #   docker compose up --build
 # Choose the simulated result with ORDER_SIMULATION_OUTCOME (Accepted, Rejected, Unavailable, Timeout).
-# Ports are bound to 127.0.0.1 only.
+# Ports are bound to 127.0.0.1 only. The FIX session (port 9878) stays inside the Compose network.
+# The services do not depend on each other: the OrderGenerator keeps retrying the FIX connection.
+# stop_grace_period covers the up to 10 s QuickFIX/n waits for the counterparty's Logout reply.
 name: flowa-challenge
 
 services:
@@ -12,13 +14,17 @@ services:
       dockerfile: src/OrderAccumulator/Dockerfile
     environment:
       DOTNET_ENVIRONMENT: Development
+      Fix__AcceptHost: 0.0.0.0
+    stop_grace_period: 15s
 
   ordergenerator:
     build:
       context: .
       dockerfile: src/OrderGenerator/Dockerfile
+    stop_grace_period: 15s
     environment:
       ASPNETCORE_ENVIRONMENT: Development
+      Fix__Host: orderaccumulator
       OrderSimulation__Outcome: ${ORDER_SIMULATION_OUTCOME:-Accepted}
       OrderSimulation__DelayMilliseconds: ${ORDER_SIMULATION_DELAY_MS:-800}
     ports:

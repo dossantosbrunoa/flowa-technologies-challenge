@@ -1,0 +1,51 @@
+using OrderAccumulator.Infrastructure.Fix;
+using QuickFix;
+
+namespace OrderAccumulator.Tests.Infrastructure.Fix;
+
+public class FixSessionSettingsFactoryTests
+{
+    private static readonly FixSessionOptions Options = new()
+    {
+        AcceptHost = "0.0.0.0",
+        Port = 9878,
+        SenderCompId = "ORDER_ACCUMULATOR",
+        TargetCompId = "ORDER_GENERATOR",
+    };
+
+    private static readonly SessionID ExpectedSessionId = new("FIX.4.4", "ORDER_ACCUMULATOR", "ORDER_GENERATOR");
+
+    [Fact]
+    public void GivenOptions_WhenCreatingSettings_ThenSingleFix44AcceptorSessionIsConfigured()
+    {
+        var settings = FixSessionSettingsFactory.Create(Options);
+
+        Assert.Equal(ExpectedSessionId, Assert.Single(settings.GetSessions()));
+        var session = settings.Get(ExpectedSessionId);
+        Assert.Equal("acceptor", session.GetString(SessionSettings.CONNECTION_TYPE));
+        Assert.Equal("0.0.0.0", session.GetString(SessionSettings.SOCKET_ACCEPT_HOST));
+        Assert.Equal(9878, session.GetInt(SessionSettings.SOCKET_ACCEPT_PORT));
+        Assert.True(session.GetBool(SessionSettings.NON_STOP_SESSION));
+    }
+
+    [Fact]
+    public void GivenOptions_WhenCreatingSettings_ThenSequenceNumbersResetWithTheMemoryStore()
+    {
+        var session = FixSessionSettingsFactory.Create(Options).Get(ExpectedSessionId);
+
+        Assert.True(session.GetBool(SessionSettings.RESET_ON_LOGON));
+        Assert.True(session.GetBool(SessionSettings.RESET_ON_LOGOUT));
+        Assert.True(session.GetBool(SessionSettings.RESET_ON_DISCONNECT));
+    }
+
+    [Fact]
+    public void GivenOptions_WhenCreatingSettings_ThenFix44DataDictionaryFromOutputIsUsed()
+    {
+        var session = FixSessionSettingsFactory.Create(Options).Get(ExpectedSessionId);
+
+        Assert.True(session.GetBool(SessionSettings.USE_DATA_DICTIONARY));
+        var path = session.GetString(SessionSettings.DATA_DICTIONARY);
+        Assert.Equal(FixSessionSettingsFactory.DataDictionaryPath, path);
+        Assert.True(File.Exists(path), $"Data dictionary not found at {path}.");
+    }
+}
