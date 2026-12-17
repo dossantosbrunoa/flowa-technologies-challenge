@@ -1,0 +1,109 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { submitOrder } from '../../src/api/orders'
+import type { CreateOrderRequest } from '../../src/types/orders'
+
+const ORDER: CreateOrderRequest = { symbol: 'VALE3', side: 'Sell', quantity: 100, price: 62.15 }
+const ORDER_ID = '7916c00c-d74f-430d-9496-ba6e4c201c05'
+
+function respond(status: number, body?: unknown, contentType = 'application/json') {
+  const fetchMock = vi.fn().mockResolvedValue(
+    new Response(body === undefined ? null : typeof body === 'string' ? body : JSON.stringify(body), {
+      status,
+      headers: { 'Content-Type': contentType },
+    }),
+  )
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+describe('submitOrder', () => {
+  it('given an order, when submitting, then posts it once as JSON to /api/orders', async () => {
+    const fetchMock = respond(200, { orderId: ORDER_ID, status: 'Accepted', message: 'ok' })
+
+    await submitOrder(ORDER)
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(url).toBe('/api/orders')
+    expect(init.method).toBe('POST')
+    expect(new Headers(init.headers).get('Content-Type')).toBe('application/json')
+    expect(JSON.parse(init.body as string)).toEqual(ORDER)
+  })
+
+  it('given 200 Accepted, when submitting, then returns accepted with id and message', async () => {
+    respond(200, { orderId: ORDER_ID, status: 'Accepted', message: 'Order accepted successfully.' })
+
+    await expect(submitOrder(ORDER)).resolves.toEqual({
+      kind: 'accepted',
+      orderId: ORDER_ID,
+      message: 'Order accepted successfully.',
+    })
+  })
+
+  it('given 200 Rejected, when submitting, then returns rejected with id and message', async () => {
+    respond(200, { orderId: ORDER_ID, status: 'Rejected', message: 'Financial exposure limit exceeded.' })
+
+    await expect(submitOrder(ORDER)).resolves.toEqual({
+      kind: 'rejected',
+      orderId: ORDER_ID,
+      message: 'Financial exposure limit exceeded.',
+    })
+  })
+
+  it.each([
+    ['an unexpected status', { orderId: ORDER_ID, status: 'Pending', message: 'x' }, ORDER_ID],
+    ['no order id', { status: 'Accepted', message: 'x' }, undefined],
+    ['a non-JSON body', 'not json', undefined],
+  ])('given 200 with %s, when submitting, then returns unknown (may have been processed)', async (_, body, orderId) => {
+    respond(200, body)
+
+    await expect(submitOrder(ORDER)).resolves.toEqual({ kind: 'unknown', orderId })
+  })
+
+  it('given 400 with field errors, when submitting, then returns the invalid known fields', async () => {
+    respond(
+      400,
+      { status: 400, errors: { price: ['Price must be a multiple of 0.01.'], quantity: ['x'], other: ['y'] } },
+      'application/problem+json',
+    )
+
+    await expect(submitOrder(ORDER)).resolves.toEqual({ kind: 'validation', fields: ['quantity', 'price'] })
+  })
+
+  it('given 400 with only a body error, when submitting, then returns validation without fields', async () => {
+    respond(400, { status: 400, errors: { body: ['The request body is invalid.'] } }, 'application/problem+json')
+
+    await expect(submitOrder(ORDER)).resolves.toEqual({ kind: 'validation', fields: [] })
+  })
+
+  it('given 503, when submitting, then returns unavailable', async () => {
+    respond(503, { status: 503, title: 'Order service unavailable' }, 'application/problem+json')
+
+    await expect(submitOrder(ORDER)).resolves.toEqual({ kind: 'unavailable' })
+  })
+
+  it('given 504 with orderId, when submitting, then returns unknown with that id', async () => {
+    respond(504, { status: 504, orderId: ORDER_ID }, 'application/problem+json')
+
+    await expect(submitOrder(ORDER)).resolves.toEqual({ kind: 'unknown', orderId: ORDER_ID })
+  })
+
+  it.each([500, 502, 415, 404])('given status %i, when submitting, then returns a technical failure without retrying', async (status) => {
+    const fetchMock = respond(status, { status, detail: 'internal detail' }, 'application/problem+json')
+
+    await expect(submitOrder(ORDER)).resolves.toEqual({ kind: 'failure' })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('given a network error, when submitting, then returns network failure without retrying', async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(submitOrder(ORDER)).resolves.toEqual({ kind: 'network' })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+})

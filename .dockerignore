@@ -1,0 +1,14 @@
+# Build context for the .NET images (repository root): send only what the builds need.
+**/bin/
+**/obj/
+**/node_modules/
+**/dist/
+.git/
+.vs/
+.vscode/
+.idea/
+.claude/
+CLAUDE.md
+tests/
+src/OrderGenerator.Web/
+*.md

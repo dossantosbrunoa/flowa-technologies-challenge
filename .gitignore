@@ -480,3 +480,7 @@ $RECYCLE.BIN/
 
 # Vim temporary swap files
 *.swp
+
+# Frontend (Vite) build output and local env files
+src/OrderGenerator.Web/dist/
+src/OrderGenerator.Web/*.local
