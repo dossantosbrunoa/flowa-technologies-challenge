@@ -1,13 +1,12 @@
 using System.Net;
 using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Mvc.Testing;
 using OrderGenerator.Tests.Controllers;
 
 namespace OrderGenerator.Tests.Infrastructure.Simulation;
 
 /// <summary>End-to-end checks with the real simulated gateway wired by Program.</summary>
-public class SimulationConfigurationTests(WebApplicationFactory<Program> factory)
-    : IClassFixture<WebApplicationFactory<Program>>
+public class SimulationConfigurationTests(OrderGeneratorFactory factory)
+    : IClassFixture<OrderGeneratorFactory>
 {
     [Theory]
     [InlineData("Accepted", HttpStatusCode.OK)]

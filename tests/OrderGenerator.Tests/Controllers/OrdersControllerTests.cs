@@ -1,15 +1,14 @@
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
-using Microsoft.AspNetCore.Mvc.Testing;
 using OrderGenerator.Application.Orders;
 using OrderGenerator.Domain.Orders;
 using OrderGenerator.Tests.Application.Orders;
 
 namespace OrderGenerator.Tests.Controllers;
 
-public class OrdersControllerTests(WebApplicationFactory<Program> factory)
-    : IClassFixture<WebApplicationFactory<Program>>
+public class OrdersControllerTests(OrderGeneratorFactory factory)
+    : IClassFixture<OrderGeneratorFactory>
 {
     private const string QuantityRange = "Quantity must be an integer between 1 and 99999.";
     private const string PriceRange = "Price must be between 0.01 and 999.99.";

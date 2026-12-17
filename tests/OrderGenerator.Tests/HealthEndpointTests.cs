@@ -1,10 +1,9 @@
 using System.Net;
-using Microsoft.AspNetCore.Mvc.Testing;
 
 namespace OrderGenerator.Tests;
 
-public class HealthEndpointTests(WebApplicationFactory<Program> factory)
-    : IClassFixture<WebApplicationFactory<Program>>
+public class HealthEndpointTests(OrderGeneratorFactory factory)
+    : IClassFixture<OrderGeneratorFactory>
 {
     [Fact]
     public async Task GivenRunningApplication_WhenGettingHealth_ThenReturnsOkWithHealthyBody()

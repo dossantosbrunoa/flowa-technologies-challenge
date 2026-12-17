@@ -1,0 +1,40 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+
+namespace OrderGenerator.Tests.Infrastructure.Fix;
+
+internal static class FixTestSupport
+{
+    public static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(20);
+
+    /// <summary>Polls the condition until it holds or the timeout expires; returns its last value.</summary>
+    public static async Task<bool> WaitUntilAsync(Func<bool> condition, TimeSpan? timeout = null)
+    {
+        var limit = timeout ?? DefaultTimeout;
+        var stopwatch = Stopwatch.StartNew();
+        while (stopwatch.Elapsed < limit)
+        {
+            if (condition())
+                return true;
+            await Task.Delay(50);
+        }
+
+        return condition();
+    }
+
+    public static int GetFreePort()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        return port;
+    }
+
+    /// <summary>
+    /// QuickFIX/n keeps a process-wide session registry, so tests running in parallel need
+    /// distinct CompIDs.
+    /// </summary>
+    public static string UniqueCompId(string prefix) => $"{prefix}_{Guid.NewGuid():N}";
+}
