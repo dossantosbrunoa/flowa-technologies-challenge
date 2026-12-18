@@ -6,6 +6,9 @@
 # dotenv files
 .env
 
+# FIX session store (sequence numbers and messages)
+fix-store/
+
 # User-specific files
 *.rsuser
 *.suo

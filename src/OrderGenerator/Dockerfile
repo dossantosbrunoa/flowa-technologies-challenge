@@ -10,6 +10,8 @@ RUN dotnet publish src/OrderGenerator/OrderGenerator.csproj -c Release --no-rest
 FROM mcr.microsoft.com/dotnet/aspnet:10.0
 WORKDIR /app
 COPY --from=build /app .
+# FIX session store: a new named volume mounted here inherits this owner.
+RUN mkdir fix-store && chown $APP_UID fix-store
 USER $APP_UID
 EXPOSE 8080
 ENTRYPOINT ["dotnet", "OrderGenerator.dll"]

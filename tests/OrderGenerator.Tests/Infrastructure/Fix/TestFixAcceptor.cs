@@ -20,7 +20,7 @@ internal sealed class TestFixAcceptor : IApplication, IDisposable
     private int _otherMessagesReceived;
     private volatile bool _isLoggedOn;
 
-    public TestFixAcceptor(int port, string senderCompId, string targetCompId)
+    public TestFixAcceptor(int port, string senderCompId, string targetCompId, string storePath)
     {
         _sessionId = new SessionID("FIX.4.4", senderCompId, targetCompId);
         var defaults = new SettingsDictionary();
@@ -29,21 +29,21 @@ internal sealed class TestFixAcceptor : IApplication, IDisposable
         defaults.SetLong(SessionSettings.SOCKET_ACCEPT_PORT, port);
         defaults.SetBool(SessionSettings.NON_STOP_SESSION, true);
         defaults.SetBool(SessionSettings.USE_DATA_DICTIONARY, false);
-        defaults.SetBool(SessionSettings.RESET_ON_LOGON, true);
-        defaults.SetBool(SessionSettings.RESET_ON_LOGOUT, true);
-        defaults.SetBool(SessionSettings.RESET_ON_DISCONNECT, true);
+        defaults.SetString(SessionSettings.FILE_STORE_PATH, storePath);
 
         var settings = new SessionSettings();
         settings.Set(defaults);
         settings.Set(_sessionId, new SettingsDictionary());
 
         _acceptor = new ThreadedSocketAcceptor(
-            this, new MemoryStoreFactory(), settings, NullLoggerFactory.Instance, null);
+            this, new FileStoreFactory(settings), settings, NullLoggerFactory.Instance, null);
     }
 
     public bool IsLoggedOn => _isLoggedOn;
 
     public int HeartbeatsReceived => Volatile.Read(ref _heartbeatsReceived);
+
+    public ConcurrentQueue<Message> LogonsReceived { get; } = new();
 
     public int LogoutsReceived => Volatile.Read(ref _logoutsReceived);
 
@@ -79,6 +79,9 @@ internal sealed class TestFixAcceptor : IApplication, IDisposable
     {
         switch (message.Header.GetString(Tags.MsgType))
         {
+            case MsgType.LOGON:
+                LogonsReceived.Enqueue(message);
+                break;
             case MsgType.HEARTBEAT:
                 Interlocked.Increment(ref _heartbeatsReceived);
                 break;

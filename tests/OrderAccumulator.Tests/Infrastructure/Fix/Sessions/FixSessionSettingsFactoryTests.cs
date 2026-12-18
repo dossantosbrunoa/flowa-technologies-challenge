@@ -12,6 +12,7 @@ public class FixSessionSettingsFactoryTests
         Port = 9878,
         SenderCompId = "ORDER_ACCUMULATOR",
         TargetCompId = "ORDER_GENERATOR",
+        FileStorePath = "some-directory",
     };
 
     private static readonly SessionID ExpectedSessionId = new("FIX.4.4", "ORDER_ACCUMULATOR", "ORDER_GENERATOR");
@@ -30,13 +31,15 @@ public class FixSessionSettingsFactoryTests
     }
 
     [Fact]
-    public void GivenOptions_WhenCreatingSettings_ThenSequenceNumbersResetWithTheMemoryStore()
+    public void GivenOptions_WhenCreatingSettings_ThenSequenceNumbersAndMessagesArePersisted()
     {
         var session = FixSessionSettingsFactory.Create(Options).Get(ExpectedSessionId);
 
-        Assert.True(session.GetBool(SessionSettings.RESET_ON_LOGON));
-        Assert.True(session.GetBool(SessionSettings.RESET_ON_LOGOUT));
-        Assert.True(session.GetBool(SessionSettings.RESET_ON_DISCONNECT));
+        Assert.Equal("some-directory", session.GetString(SessionSettings.FILE_STORE_PATH));
+        Assert.True(session.GetBool(SessionSettings.PERSIST_MESSAGES));
+        Assert.False(session.GetBool(SessionSettings.RESET_ON_LOGON));
+        Assert.False(session.GetBool(SessionSettings.RESET_ON_LOGOUT));
+        Assert.False(session.GetBool(SessionSettings.RESET_ON_DISCONNECT));
     }
 
     [Fact]

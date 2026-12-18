@@ -6,6 +6,7 @@
 # POSTGRES_PASSWORD replaces the development-only default password. It applies when the volume is created.
 # The two applications do not depend on each other: the OrderGenerator keeps retrying the FIX connection.
 # The OrderAccumulator waits for the database, where it applies its migrations before accepting orders.
+# Each application keeps its FIX session (sequence numbers and sent messages) in its own volume.
 # stop_grace_period covers the up to 10 s QuickFIX/n waits for the counterparty's Logout reply.
 name: flowa-challenge
 
@@ -36,6 +37,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+    volumes:
+      - orderaccumulator-fix-store:/app/fix-store
     stop_grace_period: 15s
 
   ordergenerator:
@@ -46,6 +49,8 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       Fix__Host: orderaccumulator
+    volumes:
+      - ordergenerator-fix-store:/app/fix-store
     ports:
       - "127.0.0.1:5077:8080"
 
@@ -61,3 +66,5 @@ services:
 
 volumes:
   postgres-data:
+  orderaccumulator-fix-store:
+  ordergenerator-fix-store:

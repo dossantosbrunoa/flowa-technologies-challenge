@@ -15,6 +15,12 @@ public sealed class FixSessionOptions
 
     public string TargetCompId { get; set; } = string.Empty;
 
+    /// <summary>
+    /// Directory where QuickFIX/n keeps the sequence numbers and the messages sent. A relative path
+    /// starts at the working directory.
+    /// </summary>
+    public string FileStorePath { get; set; } = string.Empty;
+
     public int HeartbeatIntervalSeconds { get; set; }
 
     public int ReconnectIntervalSeconds { get; set; }

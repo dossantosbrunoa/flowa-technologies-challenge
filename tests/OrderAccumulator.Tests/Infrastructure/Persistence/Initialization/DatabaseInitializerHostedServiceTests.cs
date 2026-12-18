@@ -7,6 +7,7 @@ using OrderAccumulator.Application.Extensions;
 using OrderAccumulator.Domain.Orders;
 using OrderAccumulator.Infrastructure.Extensions;
 using OrderAccumulator.Tests.Domain.Orders;
+using OrderAccumulator.Tests.Infrastructure.Fix;
 using static OrderAccumulator.Tests.Infrastructure.Fix.FixTestSupport;
 
 namespace OrderAccumulator.Tests.Infrastructure.Persistence.Initialization;
@@ -14,9 +15,10 @@ namespace OrderAccumulator.Tests.Infrastructure.Persistence.Initialization;
 /// <summary>Starts the host composed as in Program.cs.</summary>
 [Collection(PostgresCollection.Name)]
 [Trait("Category", "Database")]
-public sealed class DatabaseInitializerHostedServiceTests(PostgresFixture postgres)
+public sealed class DatabaseInitializerHostedServiceTests(PostgresFixture postgres) : IDisposable
 {
     private readonly int _port = GetFreePort();
+    private readonly TemporaryDirectory _stores = new();
 
     [Fact]
     public async Task GivenEmptyServer_WhenHostStarts_ThenEverySymbolHasZeroExposureAndFixPortIsOpen()
@@ -79,6 +81,8 @@ public sealed class DatabaseInitializerHostedServiceTests(PostgresFixture postgr
         Assert.False(await IsPortOpenAsync());
     }
 
+    public void Dispose() => _stores.Dispose();
+
     private IHost BuildHost(string? connectionString)
     {
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
@@ -89,6 +93,7 @@ public sealed class DatabaseInitializerHostedServiceTests(PostgresFixture postgr
             ["Fix:Port"] = _port.ToString(),
             ["Fix:SenderCompId"] = UniqueCompId("ACC"),
             ["Fix:TargetCompId"] = UniqueCompId("GEN"),
+            ["Fix:FileStorePath"] = _stores.Path,
         });
         builder.Services
             .AddOrderProcessing()

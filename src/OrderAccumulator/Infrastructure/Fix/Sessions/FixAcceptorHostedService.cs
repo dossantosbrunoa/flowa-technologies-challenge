@@ -22,7 +22,7 @@ public sealed class FixAcceptorHostedService(
         var settings = FixSessionSettingsFactory.Create(options.Value);
         // QuickFIX/n writes its own logs (including raw FIX messages) through this logger factory,
         // under the "QuickFix" category, filtered by configuration.
-        _acceptor = new ThreadedSocketAcceptor(application, new MemoryStoreFactory(), settings, loggerFactory, null);
+        _acceptor = new ThreadedSocketAcceptor(application, new FileStoreFactory(settings), settings, loggerFactory, null);
         _acceptor.Start();
         logger.LogInformation(
             "FIX acceptor listening on {Host}:{Port}", options.Value.AcceptHost, options.Value.Port);

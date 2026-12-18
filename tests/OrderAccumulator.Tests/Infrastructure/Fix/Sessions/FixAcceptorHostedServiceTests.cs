@@ -23,7 +23,8 @@ public class FixAcceptorHostedServiceTests : IDisposable
     private readonly string _accumulatorCompId = UniqueCompId("ACC");
     private readonly string _generatorCompId = UniqueCompId("GEN");
     private readonly FixSessionOptions _options;
-    private readonly FixAcceptorHostedService _service;
+    private readonly TemporaryDirectory _stores = new();
+    private FixAcceptorHostedService _service;
     private readonly TestFixInitiator _initiator;
     private readonly ServiceProvider _services;
     private Func<Order, OrderProcessingResult> _process = order => OrderProcessingResult.Accepted(order.Id);
@@ -36,20 +37,14 @@ public class FixAcceptorHostedServiceTests : IDisposable
             Port = _port,
             SenderCompId = _accumulatorCompId,
             TargetCompId = _generatorCompId,
+            FileStorePath = _stores.Combine("accumulator"),
         };
         _services = new ServiceCollection()
             .AddScoped<IOrderProcessingService>(_ => new StubOrderProcessingService(order => _process(order)))
             .BuildServiceProvider();
-        _service = new FixAcceptorHostedService(
-            Options.Create(_options),
-            new FixAcceptorApplication(
-                new NewOrderSingleHandler(
-                    _services.GetRequiredService<IServiceScopeFactory>(),
-                    NullLogger<NewOrderSingleHandler>.Instance),
-                NullLogger<FixAcceptorApplication>.Instance),
-            NullLoggerFactory.Instance,
-            NullLogger<FixAcceptorHostedService>.Instance);
-        _initiator = new TestFixInitiator(_port, _generatorCompId, _accumulatorCompId);
+        _service = CreateService();
+        _initiator = new TestFixInitiator(
+            _port, _generatorCompId, _accumulatorCompId, _stores.Combine("generator"));
     }
 
     [Fact]
@@ -244,11 +239,55 @@ public class FixAcceptorHostedServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task GivenStoredSession_WhenAcceptorRestarts_ThenItLogsOnContinuingTheSequence()
+    {
+        await LogOnAsync();
+        await ExchangeAsync(FixMessages.NewOrder());
+        await _service.StopAsync(CancellationToken.None);
+        _service.Dispose();
+        Assert.True(await WaitUntilAsync(() => !_initiator.IsLoggedOn));
+        var nextSeqNum = ReadNextSenderSeqNum(_options);
+        _initiator.LogonsReceived.Clear();
+
+        _service = CreateService();
+        await _service.StartAsync(CancellationToken.None);
+
+        Assert.True(await WaitUntilAsync(() => IsLoggedOn(_options) && _initiator.IsLoggedOn), "Session did not log on.");
+        var logon = Assert.Single(_initiator.LogonsReceived);
+        Assert.True(nextSeqNum > 3, $"Next sequence number is {nextSeqNum}."); // At least Logon, ExecutionReport and Logout.
+        Assert.Equal(nextSeqNum, logon.Header.GetULong(Tags.MsgSeqNum));
+        Assert.False(logon.IsSetField(Tags.ResetSeqNumFlag));
+    }
+
+    [Fact]
+    public async Task GivenInaccessibleStore_WhenStarted_ThenStartFailsNamingThePath()
+    {
+        File.WriteAllText(_options.FileStorePath, "a file where the directory should be");
+
+        var exception = await Assert.ThrowsAnyAsync<Exception>(() => _service.StartAsync(CancellationToken.None));
+
+        Assert.Contains(_options.FileStorePath, exception.Message);
+    }
+
+    [Fact]
     public async Task GivenNotStarted_WhenStopped_ThenNothingHappens()
     {
         await _service.StopAsync(CancellationToken.None);
 
         Assert.False(IsLoggedOn(_options));
+    }
+
+    private FixAcceptorHostedService CreateService()
+    {
+        return new FixAcceptorHostedService(
+            Options.Create(_options),
+            new FixAcceptorApplication(
+                new NewOrderSingleHandler(
+                    _services.GetRequiredService<IServiceScopeFactory>(),
+                    NullLogger<NewOrderSingleHandler>.Instance),
+                NullLogger<FixAcceptorApplication>.Instance),
+            NullLoggerFactory.Instance,
+            NullLogger<FixAcceptorHostedService>.Instance);
     }
 
     private async Task LogOnAsync()
@@ -273,5 +312,6 @@ public class FixAcceptorHostedServiceTests : IDisposable
         _service.StopAsync(CancellationToken.None).GetAwaiter().GetResult();
         _service.Dispose();
         _services.Dispose();
+        _stores.Dispose();
     }
 }

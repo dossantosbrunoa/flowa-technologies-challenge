@@ -24,7 +24,9 @@ public class FixSessionHostTests
         var generatorCompId = UniqueCompId("GEN");
         var accumulatorCompId = UniqueCompId("ACC");
         var logs = new CapturingLoggerProvider();
-        using var acceptor = new TestFixAcceptor(port, accumulatorCompId, generatorCompId);
+        using var stores = new TemporaryDirectory();
+        using var acceptor = new TestFixAcceptor(
+            port, accumulatorCompId, generatorCompId, stores.Combine("accumulator"));
         acceptor.Start();
 
         await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder
@@ -34,6 +36,7 @@ public class FixSessionHostTests
                 ["Fix:SenderCompId"] = generatorCompId,
                 ["Fix:TargetCompId"] = accumulatorCompId,
                 ["Fix:HeartbeatIntervalSeconds"] = "1",
+                ["Fix:FileStorePath"] = stores.Combine("generator"),
             }))
             .ConfigureLogging(logging => logging.AddProvider(logs)));
 
@@ -75,6 +78,19 @@ public class FixSessionHostTests
 
         var exception = Assert.Throws<OptionsValidationException>(() => factory.Services);
         Assert.Contains("Fix:OrderResponseTimeoutSeconds must be at least 1.", exception.Failures);
+    }
+
+    [Fact]
+    public void GivenNoFileStorePath_WhenStarting_ThenStartupFailsWithConfigurationMessage()
+    {
+        using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder
+            .ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Fix:FileStorePath"] = "",
+            })));
+
+        var exception = Assert.Throws<OptionsValidationException>(() => factory.Services);
+        Assert.Contains("Fix:FileStorePath is required.", exception.Failures);
     }
 
     private sealed record LogEntry(string Category, LogLevel Level, string Message);

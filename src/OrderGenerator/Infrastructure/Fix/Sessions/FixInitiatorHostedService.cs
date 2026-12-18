@@ -23,7 +23,7 @@ public sealed class FixInitiatorHostedService(
         var settings = FixSessionSettingsFactory.Create(options.Value);
         // QuickFIX/n writes its own logs (including raw FIX messages) through this logger factory,
         // under the "QuickFix" category, filtered by configuration.
-        _initiator = new SocketInitiator(application, new MemoryStoreFactory(), settings, loggerFactory, null);
+        _initiator = new SocketInitiator(application, new FileStoreFactory(settings), settings, loggerFactory, null);
         _initiator.Start();
         logger.LogInformation(
             "FIX initiator started; connecting to {Host}:{Port}", options.Value.Host, options.Value.Port);

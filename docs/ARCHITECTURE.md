@@ -21,7 +21,7 @@ O OrderGenerator abre a sessão FIX, e só o OrderAccumulator acessa o banco.
 - Toda interface do projeto tem o nome da implementação com `I` na frente (`IOrderSubmissionGateway` → `OrderSubmissionGateway`). Mapeadores, factories e modelos não têm interface.
 - O OrderGenerator é responsável pela apresentação e pela orquestração das ordens. O OrderAccumulator é responsável pelas regras financeiras e pelo processamento das ordens.
 - FIX é uma fronteira de infraestrutura. Respostas da API pública não devem expor mensagens FIX brutas nem detalhes internos da sessão. Os resultados aceito, rejeitado e desconhecido devem ser diferenciados.
-- Usar os mecanismos nativos de recuperação de sessão do FIX. Não reenviar ordens de negócio indiscriminadamente.
+- Usar os mecanismos nativos de recuperação de sessão do FIX. As aplicações não reenviam ordens por conta própria.
 - As aplicações devem permanecer executáveis de forma independente e não devem referenciar uma à outra.
 - Preferir código simples, testável e entrega incremental.
 
@@ -36,12 +36,12 @@ O OrderGenerator abre a sessão FIX, e só o OrderAccumulator acessa o banco.
   - `Infrastructure/Fix`: initiator FIX 4.4 (QuickFIX/n `SocketInitiator`) executado por um `IHostedService`, `OrderSubmissionGateway` (implementação de `IOrderSubmissionGateway`) e mapeamento entre o domínio e as mensagens FIX.
 - `src/OrderGenerator.Web`: frontend React + TypeScript criado com Vite (npm, `package-lock.json` versionado), fora da solução .NET e sem projeto C#. Estrutura: `types` (contrato da API em tipos TS), `api` (cliente `POST /api/orders` que classifica a resposta em aceita, rejeitada, dados inválidos, indisponível, desconhecida, falha técnica ou falha de comunicação, sem expor payload técnico), `validation` (mesmas regras de entrada da API, sem arredondar valores, e filtros de digitação: quantidade só com dígitos e preço com máscara de vírgula automática; alterações que mudariam o significado do valor são recusadas com mensagem em vez de transformadas) e `components` (formulário e resultado). Testes em `tests/` (espelhando `src/`) com Vitest, Testing Library e jsdom; `fetch` é simulado, sem backend. Estado com hooks nativos; envio único por vez (botão bloqueado e guarda contra duplo clique, que não equivale a idempotência) e sem retry automático. Em desenvolvimento, o proxy do Vite encaminha `/api` para o backend; publicação integrada ao ASP.NET não faz parte do escopo atual.
 - `src/OrderAccumulator`: .NET Generic Host (Worker SDK). `Infrastructure/Fix` contém o acceptor FIX 4.4 (QuickFIX/n `ThreadedSocketAcceptor`) executado por um `IHostedService`, o `NewOrderSingleHandler`, que processa cada ordem recebida e a responde, e a conversão das mensagens. `Domain` contém a ordem (`Orders`) e a regra de exposição (`Exposures/FinancialExposure`), sem dependência de FIX nem de banco. `OrderProcessingService`, em `Application/Services`, conduz a transação de cada ordem pelos contratos de `Application/Repositories`. `Infrastructure/Persistence` os implementa com EF Core e PostgreSQL: `Contexts`, `Configurations` (mapeamento por Fluent API), `Repositories`, `Migrations` e `Initialization`.
-- `tests/OrderGenerator.Tests`, `tests/OrderAccumulator.Tests`: xUnit (v2), cada um referenciando apenas a própria aplicação. `tests/FlowaChallenge.IntegrationTests` é o único projeto que referencia as duas: executa ambas no mesmo processo, conectadas por uma sessão FIX real, e verifica o fluxo de `POST /api/orders` até o banco e a resposta. Os testes que dependem do banco usam um PostgreSQL real via Testcontainers, com um banco por teste, e são marcados com `Category=Database`. O OrderGenerator usa `WebApplicationFactory` para testes HTTP em memória.
+- `tests/OrderGenerator.Tests`, `tests/OrderAccumulator.Tests`: xUnit (v2), cada um referenciando apenas a própria aplicação. `tests/FlowaChallenge.IntegrationTests` é o único projeto que referencia as duas: executa ambas no mesmo processo, conectadas por uma sessão FIX real, e verifica o fluxo de `POST /api/orders` até o banco e a resposta, inclusive a recuperação após quedas. Nesses testes, um intermediário TCP corta a conexão no momento escolhido, e o OrderAccumulator volta a partir de uma cópia do armazenamento feita naquele instante. Os testes que dependem do banco usam um PostgreSQL real via Testcontainers, com um banco por teste, e são marcados com `Category=Database`. O OrderGenerator usa `WebApplicationFactory` para testes HTTP em memória.
 - Composição: o `Program.cs` de cada aplicação apenas chama extensions de `IServiceCollection` definidas na pasta `Extensions` da camada dona do recurso (`AddOrderGeneratorApi` em `Controllers`, `AddOrderSubmission` e `AddOrderProcessing` em `Application`, `AddPersistence` e `AddFixInitiator`/`AddFixAcceptor` em `Infrastructure`) e, no OrderGenerator, configura o pipeline HTTP. A implementação de `IOrderSubmissionGateway` é registrada por `AddFixInitiator`, separada do serviço de aplicação.
 - Testes seguem a mesma estrutura de pastas do projeto testado e nomes no padrão `Given<Contexto>_When<Ação>_Then<Resultado>`; testes de erro verificam status, campo e mensagem retornados.
 - Não há referências de projeto entre as duas aplicações nem projeto compartilhado. O pequeno código de sessão FIX (opções, montagem das configurações, callbacks, estado) é duplicado em cada aplicação de propósito.
-- Os testes de sessão FIX de cada aplicação usam uma contraparte QuickFIX/n criada no próprio projeto de teste (portas efêmeras, CompIDs únicos por teste porque o QuickFIX/n mantém um registro de sessões por processo, intervalos de 1 s e espera por condição). Os testes HTTP do OrderGenerator usam uma fábrica que remove o initiator FIX.
-- `compose.yaml` (raiz) executa localmente o PostgreSQL e os três componentes, cada um com seu Dockerfile (`src/OrderAccumulator`, `src/OrderGenerator`, `src/OrderGenerator.Web`): imagens .NET multi-stage (SDK para build, runtime/aspnet para execução, usuário não-root) e o frontend no servidor de desenvolvimento do Vite (Node 24, usuário `node`). Destina-se apenas a desenvolvimento: API em Development, portas publicadas só em `127.0.0.1`, senha do banco com valor padrão de desenvolvimento. A porta do PostgreSQL só é publicada, também em `127.0.0.1`, com o arquivo opcional `compose.local-db.yaml`. O proxy do Vite usa `API_PROXY_TARGET` (padrão `http://localhost:5077`, lido apenas pelo servidor de desenvolvimento). A execução individual de cada aplicação continua suportada.
+- Os testes de sessão FIX de cada aplicação usam uma contraparte QuickFIX/n criada no próprio projeto de teste (portas efêmeras, CompIDs únicos por teste porque o QuickFIX/n mantém um registro de sessões por processo, intervalos de 1 s, armazenamento em diretório temporário e espera por condição). Os testes HTTP do OrderGenerator usam uma fábrica que remove o initiator FIX.
+- `compose.yaml` (raiz) executa localmente o PostgreSQL e os três componentes, cada um com seu Dockerfile (`src/OrderAccumulator`, `src/OrderGenerator`, `src/OrderGenerator.Web`): imagens .NET multi-stage (SDK para build, runtime/aspnet para execução, usuário não-root) e o frontend no servidor de desenvolvimento do Vite (Node 24, usuário `node`). Destina-se apenas a desenvolvimento: API em Development, portas publicadas só em `127.0.0.1`, senha do banco com valor padrão de desenvolvimento, um volume para o banco e um para a sessão FIX de cada aplicação (o diretório é criado na imagem com o usuário não-root como dono). A porta do PostgreSQL só é publicada, também em `127.0.0.1`, com o arquivo opcional `compose.local-db.yaml`. O proxy do Vite usa `API_PROXY_TARGET` (padrão `http://localhost:5077`, lido apenas pelo servidor de desenvolvimento). A execução individual de cada aplicação continua suportada.
 
 ## Sessão FIX
 
@@ -53,7 +53,7 @@ O OrderGenerator abre a sessão FIX, e só o OrderAccumulator acessa o banco.
 - O gateway FIX consulta o estado da sessão no próprio QuickFIX/n (`Session.IsLoggedOn`) antes de cada envio. Esse estado não é exposto na API nem em `/health`.
 - Logs: eventos próprios (sessão criada, logon, logout, início e fim do initiator ou acceptor) em `Information`, identificados pelo SessionID (CompIDs). O QuickFIX/n escreve pelo `ILoggerFactory` do host na categoria `QuickFix`, limitada a `Warning`: as mensagens FIX brutas e os eventos internos (emitidos pelo QuickFIX/n em `Information`) ficam fora dos logs padrão. Ficam visíveis as falhas de conexão (`Error`, com exceção) enquanto a contraparte está indisponível.
 - Docker Compose: o acceptor escuta em `0.0.0.0` apenas dentro do container; o initiator conecta em `orderaccumulator:9878`; a porta não é publicada e não há `depends_on` entre as duas aplicações.
-- **Armazenamento da sessão:** `MemoryStore` com `ResetOnLogon`, `ResetOnLogout` e `ResetOnDisconnect` nos dois lados, mantido após reavaliação para a troca de ordens. Uma mensagem em trânsito durante uma queda se perde e não é reenviada (sem ResendRequest entre sessões), e o resultado da ordem é desconhecido. Um armazenamento durável reentregaria ordens antigas após a reconexão. A idempotência do processamento, que o tornaria seguro, já existe; a troca ainda não foi avaliada.
+- **Armazenamento da sessão:** `FileStore` nativo do QuickFIX/n, um diretório por aplicação (`Fix:FileStorePath`), com `ResetOnLogon`, `ResetOnLogout` e `ResetOnDisconnect` desligados e `PersistMessages` ligado. Um diretório inacessível impede a inicialização. O efeito está em [Recuperação após falhas](#recuperação-após-falhas).
 
 ## Troca de ordens
 
@@ -61,7 +61,7 @@ O OrderGenerator abre a sessão FIX, e só o OrderAccumulator acessa o banco.
 - **Correlação:** o ClOrdID é o identificador da ordem gerado pelo OrderGenerator (Guid), devolvido no ExecutionReport e igual ao `orderId` da API. O OrderID é outro identificador, gerado pelo OrderAccumulator. O gateway registra a ordem pendente antes de enviá-la e conclui apenas a que tem o mesmo ClOrdID.
 - **NewOrderSingle:** ordem limitada (OrdType `2`), com Symbol, Side, OrderQty, Price e TransactTime em UTC. Enums são convertidos explicitamente para as constantes FIX. O dicionário FIX 4.4 não obriga OrderQty nem Price; o OrderAccumulator os exige.
 - **ExecutionReport:** aceitação com ExecType e OrdStatus `New`, LeavesQty igual à quantidade e CumQty e AvgPx zero, pois aceitar não é executar. Rejeição com ExecType e OrdStatus `Rejected`, LeavesQty zero, OrdRejReason e Text. OrderID é o identificador da ordem gravada, igual em respostas repetidas; ExecID é novo a cada relatório. Uma ordem não suportada não é gravada, e seu OrderID vale só para aquele relatório. O limite excedido usa OrdRejReason `3` (Order exceeds limit), que o OrderGenerator converte em mensagem própria; o Text do FIX fica só no log. O OrderGenerator só interpreta as combinações New/New e Rejected/Rejected; qualquer outra não conta como resposta.
-- **Resultados no OrderGenerator:** sem sessão ativa, a ordem não é enviada (503). Sem resposta em `Fix:OrderResponseTimeoutSeconds` (10 s), falha no envio ou queda da sessão, o resultado é desconhecido (504 com `orderId`). Uma resposta atrasada é registrada e ignorada. Nenhuma ordem é reenviada.
+- **Resultados no OrderGenerator:** sem sessão ativa, a ordem não é enviada (503). Sem resposta em `Fix:OrderResponseTimeoutSeconds` (10 s), falha no envio ou queda da sessão, o resultado é desconhecido (504 com `orderId`). Uma resposta atrasada é registrada e ignorada. O OrderGenerator não submete a ordem de novo; o reenvio, quando ocorre, é do protocolo.
 - **Mensagens inválidas no OrderAccumulator:** campo ausente ou formato inválido é recusado pelo protocolo (Reject ou BusinessMessageReject); valor bem formado mas não suportado (símbolo, lado, tipo, quantidade ou preço) recebe ExecutionReport `Rejected`. Uma falha inesperada no processamento é registrada e respondida com BusinessMessageReject: o QuickFIX/n não avança a sequência quando a exceção escapa do callback, o que travaria a sessão. O OrderGenerator trata essas recusas técnicas como resultado desconhecido: de imediato quando a recusa identifica a ordem, ou ao esgotar o tempo de espera quando não identifica.
 - **Logs:** cada etapa registra o identificador da ordem em `Information`; as situações anormais, em `Warning` ou `Error`. As mensagens FIX brutas só aparecem se o nível da categoria `QuickFix` for reduzido.
 
@@ -120,9 +120,49 @@ Alternativas consideradas:
 
 O bloqueio limita a vazão de um símbolo muito negociado. O desafio não define metas de desempenho que justifiquem outra estratégia.
 
+## Recuperação após falhas
+
+Três mecanismos diferentes atuam depois de uma queda ou reinício:
+
+| Mecanismo | Responsável | O que faz |
+|---|---|---|
+| Recuperação da sessão | QuickFIX/n | Reconecta e continua a numeração gravada em disco |
+| Reenvio nativo do FIX | QuickFIX/n | Ao notar um salto na sequência, um lado envia ResendRequest e o outro retransmite as mensagens gravadas, com PossDupFlag |
+| Reprocessamento da ordem | OrderAccumulator | Um ClOrdID já gravado recebe a decisão original, sem nova contabilização |
+
+O que acontece com uma ordem, conforme o momento da falha:
+
+| Momento | Resultado após a reconexão |
+|---|---|
+| Antes de o OrderAccumulator processá-la | É reenviada, processada e contabilizada uma vez |
+| Depois do commit, antes de a sequência avançar | É reenviada e respondida com a decisão gravada e o mesmo OrderID |
+| Depois de o ExecutionReport ser gravado na sessão, antes de chegar | O mesmo relatório é retransmitido, com o mesmo ExecID |
+
+Nos três casos, a requisição HTTP original já terminou com 504, e a resposta recuperada é apenas registrada no log do OrderGenerator. Ela não conclui outra requisição, porque a correlação é pelo ClOrdID.
+
+A recuperação nativa só se tornou segura com a idempotência do processamento: antes dela, uma ordem reenviada poderia contar duas vezes.
+
+**O que não é garantido:**
+
+- Não é entrega exatamente uma vez. O FIX pode repetir mensagens; o que ocorre uma única vez é a contabilização.
+- A sessão e o PostgreSQL são gravados separadamente, sem transação entre eles. O commit vem antes da resposta, e a idempotência cobre o intervalo.
+- O OrderGenerator não guarda requisições HTTP pendentes: se reiniciar, a resposta chega sem ninguém à espera.
+- Uma ordem recusada por falha técnica, como banco indisponível, é considerada entregue pelo protocolo e não volta. O resultado segue desconhecido, e nada foi contabilizado se o commit não ocorreu.
+- O QuickFIX/n recusa mensagens enviadas há mais de 120 s e as considera entregues. O reenvio renova esse horário, mas uma ordem que fique parada na conexão além desse tempo, com o OrderAccumulator travado, pode ser descartada sem ser processada.
+- O QuickFIX/n não força a escrita em disco. Os arquivos resistem à morte do processo, mas não necessariamente a uma queda do sistema operacional.
+- Uma ordem com resultado desconhecido pode ser aceita bem depois, sem prazo de validade. Se o usuário tiver enviado outra igual, as duas contam.
+- Os arquivos da sessão contêm as mensagens FIX e crescem até um reset coordenado, descrito no README.
+
+| Decisão | Alternativa | Motivo |
+|---|---|---|
+| `FileStore` nativo | Sessão no PostgreSQL ou armazenamento próprio | Já vem no QuickFIX/n; o OrderGenerator continua sem banco |
+| Processamento na thread da sessão FIX | Fila interna ou broker | A ordem de chegada é mantida e a sequência só avança depois do commit. Uma fila liberaria a thread, mas exigiria durabilidade, controle de backlog e recuperação próprios |
+
+Em troca, uma gravação lenta atrasa as demais mensagens da sessão. O desafio não define volume que justifique a alternativa.
+
 ## Decisões em aberto
 
-Armazenamento durável da sessão FIX, recuperação de respostas não entregues, consulta de ordens com resultado desconhecido e observabilidade além dos logs. Esses pontos ainda não foram implementados nem definidos.
+Consulta de ordens com resultado desconhecido, consulta da exposição e observabilidade além dos logs. Esses pontos ainda não foram implementados nem definidos.
 
 ## Estado atual
 
@@ -130,9 +170,9 @@ O OrderGenerator valida ordens, envia-as ao OrderAccumulator via FIX 4.4 e mapei
 
 Limitações atuais:
 
-- Se o OrderAccumulator cair entre o commit e o envio do ExecutionReport, a ordem conta na exposição e o usuário vê resultado desconhecido. Não há consulta posterior dessa ordem nem da exposição.
+- Uma ordem com resultado desconhecido pode ser contabilizada depois, e o usuário não é avisado: não há consulta dessa ordem nem da exposição. A recuperação da sessão resolve a entrega, não essa informação.
 - Com o banco indisponível durante a execução, a ordem aparece como resultado desconhecido (504), mesmo quando nada foi gravado, e a espera atrasa as demais ordens da sessão.
 - A primeira ordem após iniciar o OrderAccumulator leva alguns segundos, enquanto o EF Core é carregado; em uma máquina lenta pode passar dos 10 s de espera e aparecer como 504, embora processada.
 - Uma queda abrupta do OrderAccumulator só é percebida quando a conexão ou o heartbeat falha; até lá, uma ordem pode resultar em 504 em vez de 503.
-- A sessão FIX não tem persistência de sequência nem autenticação (usuário/senha ou TLS); enquanto a contraparte está indisponível, o QuickFIX/n registra um erro com exceção a cada tentativa de conexão.
+- A sessão FIX não tem autenticação (usuário/senha ou TLS); enquanto a contraparte está indisponível, o QuickFIX/n registra um erro com exceção a cada tentativa de conexão.
 - O frontend só é servido pelo servidor de desenvolvimento do Vite.

@@ -4,6 +4,7 @@ using Microsoft.Extensions.Options;
 using OrderGenerator.Infrastructure.Fix.Gateways;
 using OrderGenerator.Infrastructure.Fix.Sessions;
 using OrderGenerator.Infrastructure.Options;
+using QuickFix.Fields;
 using static OrderGenerator.Tests.Infrastructure.Fix.FixTestSupport;
 
 namespace OrderGenerator.Tests.Infrastructure.Fix.Sessions;
@@ -14,7 +15,8 @@ public class FixInitiatorHostedServiceTests : IDisposable
     private readonly string _generatorCompId = UniqueCompId("GEN");
     private readonly string _accumulatorCompId = UniqueCompId("ACC");
     private readonly FixSessionOptions _options;
-    private readonly FixInitiatorHostedService _service;
+    private readonly TemporaryDirectory _stores = new();
+    private FixInitiatorHostedService _service;
     private readonly List<TestFixAcceptor> _acceptors = [];
 
     public FixInitiatorHostedServiceTests()
@@ -27,14 +29,9 @@ public class FixInitiatorHostedServiceTests : IDisposable
             TargetCompId = _accumulatorCompId,
             HeartbeatIntervalSeconds = 1,
             ReconnectIntervalSeconds = 1,
+            FileStorePath = _stores.Combine("generator"),
         };
-        var gateway = new OrderSubmissionGateway(
-            Options.Create(_options), NullLogger<OrderSubmissionGateway>.Instance);
-        _service = new FixInitiatorHostedService(
-            Options.Create(_options),
-            new FixInitiatorApplication(gateway, NullLogger<FixInitiatorApplication>.Instance),
-            NullLoggerFactory.Instance,
-            NullLogger<FixInitiatorHostedService>.Instance);
+        _service = CreateService();
     }
 
     [Fact]
@@ -77,6 +74,7 @@ public class FixInitiatorHostedServiceTests : IDisposable
         Assert.True(await WaitUntilAsync(() => IsLoggedOn(_options)));
 
         first.Stop();
+        first.Dispose(); // Releases the store, reopened by the second one.
         Assert.True(await WaitUntilAsync(() => !IsLoggedOn(_options)));
 
         var second = StartAcceptor();
@@ -100,6 +98,38 @@ public class FixInitiatorHostedServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task GivenStoredSession_WhenInitiatorRestarts_ThenItLogsOnContinuingTheSequence()
+    {
+        var acceptor = StartAcceptor();
+        await _service.StartAsync(CancellationToken.None);
+        Assert.True(await WaitUntilAsync(() => IsLoggedOn(_options) && acceptor.IsLoggedOn));
+        await _service.StopAsync(CancellationToken.None);
+        _service.Dispose();
+        Assert.True(await WaitUntilAsync(() => !acceptor.IsLoggedOn));
+        var nextSeqNum = ReadNextSenderSeqNum(_options);
+        acceptor.LogonsReceived.Clear();
+
+        _service = CreateService();
+        await _service.StartAsync(CancellationToken.None);
+
+        Assert.True(await WaitUntilAsync(() => IsLoggedOn(_options) && acceptor.IsLoggedOn));
+        var logon = Assert.Single(acceptor.LogonsReceived);
+        Assert.True(nextSeqNum > 2, $"Next sequence number is {nextSeqNum}."); // At least Logon and Logout.
+        Assert.Equal(nextSeqNum, logon.Header.GetULong(Tags.MsgSeqNum));
+        Assert.False(logon.IsSetField(Tags.ResetSeqNumFlag));
+    }
+
+    [Fact]
+    public async Task GivenInaccessibleStore_WhenStarted_ThenStartFailsNamingThePath()
+    {
+        File.WriteAllText(_options.FileStorePath, "a file where the directory should be");
+
+        var exception = await Assert.ThrowsAnyAsync<Exception>(() => _service.StartAsync(CancellationToken.None));
+
+        Assert.Contains(_options.FileStorePath, exception.Message);
+    }
+
+    [Fact]
     public async Task GivenNotStarted_WhenStopped_ThenNothingHappens()
     {
         await _service.StopAsync(CancellationToken.None);
@@ -107,9 +137,21 @@ public class FixInitiatorHostedServiceTests : IDisposable
         Assert.False(IsLoggedOn(_options));
     }
 
+    private FixInitiatorHostedService CreateService()
+    {
+        var gateway = new OrderSubmissionGateway(
+            Options.Create(_options), NullLogger<OrderSubmissionGateway>.Instance);
+        return new FixInitiatorHostedService(
+            Options.Create(_options),
+            new FixInitiatorApplication(gateway, NullLogger<FixInitiatorApplication>.Instance),
+            NullLoggerFactory.Instance,
+            NullLogger<FixInitiatorHostedService>.Instance);
+    }
+
     private TestFixAcceptor StartAcceptor()
     {
-        var acceptor = new TestFixAcceptor(_port, _accumulatorCompId, _generatorCompId);
+        var acceptor = new TestFixAcceptor(
+            _port, _accumulatorCompId, _generatorCompId, _stores.Combine("accumulator"));
         _acceptors.Add(acceptor);
         acceptor.Start();
         return acceptor;
@@ -121,8 +163,9 @@ public class FixInitiatorHostedServiceTests : IDisposable
         _service.Dispose();
         foreach (var acceptor in _acceptors)
         {
-            acceptor.Stop();
             acceptor.Dispose();
         }
+
+        _stores.Dispose();
     }
 }
