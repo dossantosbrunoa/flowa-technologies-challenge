@@ -1,4 +1,10 @@
-import { ORDER_FIELDS, type CreateOrderRequest, type OrderField } from '../types/orders'
+import {
+  ORDER_FIELDS,
+  REJECTION_REASONS,
+  type CreateOrderRequest,
+  type OrderField,
+  type RejectionReason,
+} from '../types/orders'
 
 const ORDERS_URL = '/api/orders'
 
@@ -7,8 +13,8 @@ const ORDERS_URL = '/api/orders'
  * 'unknown', 'failure' and 'network' mean the order may or may not have been processed.
  */
 export type SubmitOrderResult =
-  | { kind: 'accepted'; orderId: string; message: string }
-  | { kind: 'rejected'; orderId: string; message: string }
+  | { kind: 'accepted'; orderId: string }
+  | { kind: 'rejected'; orderId: string; reason: RejectionReason }
   | { kind: 'validation'; fields: OrderField[] }
   | { kind: 'unavailable' }
   | { kind: 'unknown'; orderId?: string }
@@ -47,16 +53,21 @@ export async function submitOrder(request: CreateOrderRequest): Promise<SubmitOr
 function parseAnswer(body: unknown): SubmitOrderResult {
   const orderId = readString(body, 'orderId')
   const status = readString(body, 'status')
-  const message = readString(body, 'message') ?? ''
 
   if (orderId && status === 'Accepted') {
-    return { kind: 'accepted', orderId, message }
+    return { kind: 'accepted', orderId }
   }
   if (orderId && status === 'Rejected') {
-    return { kind: 'rejected', orderId, message }
+    return { kind: 'rejected', orderId, reason: readRejectionReason(body) }
   }
   // A success status with an unreadable answer: the order may have been processed.
   return { kind: 'unknown', orderId }
+}
+
+/** A missing or unknown reason does not change the result: the order was rejected. */
+function readRejectionReason(body: unknown): RejectionReason {
+  const value = readString(body, 'rejectionReason')
+  return REJECTION_REASONS.find((reason) => reason === value) ?? 'Other'
 }
 
 function readInvalidFields(body: unknown): OrderField[] {

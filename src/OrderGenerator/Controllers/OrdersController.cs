@@ -16,7 +16,7 @@ public sealed class OrdersController(IOrderSubmissionService submissionService) 
     [EndpointSummary("Submit a new order")]
     [EndpointDescription("Validates a new order, sends it to the OrderAccumulator and waits for its answer. An order that would exceed the financial exposure limit of its symbol is rejected.")]
     [ProducesResponseType<CreateOrderResponse>(StatusCodes.Status200OK, "application/json",
-        Description = "The order was answered: status is Accepted or Rejected.")]
+        Description = "The order was answered: status is Accepted or Rejected. Only a rejection has rejectionReason.")]
     [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest, ProblemJson,
         Description = "Invalid request. 'errors' is keyed by field (symbol, side, quantity, price): '<Field> is required.' for a missing or null field, '<Field> has an invalid value.' for a value that cannot be read, or a rule message (range, multiple of 0.01). Body-level problems use the key 'body'.")]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status415UnsupportedMediaType, ProblemJson,
@@ -39,7 +39,10 @@ public sealed class OrdersController(IOrderSubmissionService submissionService) 
                 result.OrderId, OrderStatus.Accepted, "Order accepted successfully.")),
 
             OrderSubmissionOutcome.Rejected => Ok(new CreateOrderResponse(
-                result.OrderId, OrderStatus.Rejected, DescribeRejection(result.RejectionReason))),
+                result.OrderId,
+                OrderStatus.Rejected,
+                DescribeRejection(result.RejectionReason),
+                result.RejectionReason ?? OrderRejectionReason.Other)),
 
             OrderSubmissionOutcome.Unavailable => ProblemResult(
                 StatusCodes.Status503ServiceUnavailable,

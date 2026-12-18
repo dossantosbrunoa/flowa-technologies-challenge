@@ -104,7 +104,7 @@ A senha do banco tem um valor padrão, apenas para desenvolvimento. Para trocá-
 Com a exposição zerada, envie pela página, sempre para o mesmo símbolo:
 
 1. Quatro compras de 50.000 a 500,00 (R$ 25.000.000 cada): todas aceitas; a exposição chega a exatamente R$ 100.000.000.
-2. Uma compra de 1 a 0,01: rejeitada, com a mensagem `Financial exposure limit exceeded.`
+2. Uma compra de 1 a 0,01: rejeitada, com o motivo "O limite de exposição financeira do símbolo seria ultrapassado."
 3. Uma venda de 1 a 0,01: aceita, pois reduz a exposição.
 
 A exposição é mantida entre execuções; uma rejeição inesperada pode vir de ordens anteriores. Para voltar a zero, **apagando todas as ordens gravadas** e também as sessões FIX: `docker compose down -v`.
@@ -215,7 +215,7 @@ Campos: `symbol` (`PETR4`, `VALE3`, `VIIA4`), `side` (`Buy`, `Sell`), `quantity`
 
 | Status | Significado |
 |---|---|
-| 200 | Ordem respondida: `status` `Accepted` ou `Rejected`, com `orderId` e `message`. Na rejeição por limite, `message` é `Financial exposure limit exceeded.` |
+| 200 | Ordem respondida: `status` `Accepted` ou `Rejected`, com `orderId` e `message` (descrição em inglês). A rejeição inclui `rejectionReason`: `ExposureLimitExceeded` (limite excedido) ou `Other` |
 | 400 | Requisição inválida (ValidationProblemDetails). `errors` usa o nome do campo: `<Campo> is required.` (ausente ou `null`), `<Campo> has an invalid value.` (valor que não pode ser lido) ou a mensagem da regra violada; problemas no corpo inteiro usam a chave `body` |
 | 503 | Sem sessão FIX com o OrderAccumulator; a ordem não foi enviada |
 | 504 | Resultado desconhecido (`orderId` incluído); não reenviar sem confirmar o resultado |

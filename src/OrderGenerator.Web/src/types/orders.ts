@@ -8,6 +8,9 @@ export type OrderSide = (typeof ORDER_SIDES)[number]
 
 export type OrderStatus = 'Accepted' | 'Rejected'
 
+export const REJECTION_REASONS = ['ExposureLimitExceeded', 'Other'] as const
+export type RejectionReason = (typeof REJECTION_REASONS)[number]
+
 export interface CreateOrderRequest {
   symbol: OrderSymbol
   side: OrderSide
@@ -18,7 +21,10 @@ export interface CreateOrderRequest {
 export interface CreateOrderResponse {
   orderId: string
   status: OrderStatus
+  /** For people, in English: the page has its own texts. */
   message: string
+  /** Only in a rejection. */
+  rejectionReason?: RejectionReason
 }
 
 export type OrderField = keyof CreateOrderRequest

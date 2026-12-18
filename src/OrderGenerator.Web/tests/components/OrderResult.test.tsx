@@ -28,21 +28,25 @@ describe('OrderResult', () => {
     expect(screen.getByText('Enviando ordem…')).toBeInTheDocument()
   })
 
-  it('given an accepted order, when rendered, then shows the label, order, id and server message', () => {
-    renderResult({ kind: 'accepted', orderId: ORDER_ID, message: 'Order accepted successfully.' })
+  it('given an accepted order, when rendered, then shows the label, order and id without a reason', () => {
+    renderResult({ kind: 'accepted', orderId: ORDER_ID })
 
     expect(screen.getByText('Aceita')).toBeInTheDocument()
     expect(screen.getByText(/Compra de 1.000 PETR4/)).toBeInTheDocument()
     expect(screen.getByText(ORDER_ID)).toBeInTheDocument()
-    expect(screen.getByText('Order accepted successfully.')).toBeInTheDocument()
+    expect(screen.queryByText('Motivo')).not.toBeInTheDocument()
   })
 
-  it('given a rejected order, when rendered, then shows the rejected label, id and reason', () => {
-    renderResult({ kind: 'rejected', orderId: ORDER_ID, message: 'Financial exposure limit exceeded.' })
+  it.each([
+    ['ExposureLimitExceeded', 'O limite de exposição financeira do símbolo seria ultrapassado.'],
+    ['Other', 'O motivo não foi informado.'],
+  ] as const)('given an order rejected for %s, when rendered, then shows the label, id and reason', (reason, text) => {
+    renderResult({ kind: 'rejected', orderId: ORDER_ID, reason })
 
     expect(screen.getByText('Rejeitada')).toBeInTheDocument()
     expect(screen.getByText(ORDER_ID)).toBeInTheDocument()
-    expect(screen.getByText('Financial exposure limit exceeded.')).toBeInTheDocument()
+    expect(screen.getByText('Motivo')).toBeInTheDocument()
+    expect(screen.getByText(text)).toBeInTheDocument()
   })
 
   it('given validation errors, when rendered, then tells the order was not sent without showing the order', () => {

@@ -3,7 +3,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
-using OrderAccumulator.Application.Extensions;
 using OrderAccumulator.Domain.Orders;
 using OrderAccumulator.Infrastructure.Extensions;
 using OrderAccumulator.Tests.Domain.Orders;
@@ -12,7 +11,7 @@ using static OrderAccumulator.Tests.Infrastructure.Fix.FixTestSupport;
 
 namespace OrderAccumulator.Tests.Infrastructure.Persistence.Initialization;
 
-/// <summary>Starts the host composed as in Program.cs.</summary>
+/// <summary>Starts the host with the same composition as Program.cs.</summary>
 [Collection(PostgresCollection.Name)]
 [Trait("Category", "Database")]
 public sealed class DatabaseInitializerHostedServiceTests(PostgresFixture postgres) : IDisposable
@@ -95,10 +94,7 @@ public sealed class DatabaseInitializerHostedServiceTests(PostgresFixture postgr
             ["Fix:TargetCompId"] = UniqueCompId("GEN"),
             ["Fix:FileStorePath"] = _stores.Path,
         });
-        builder.Services
-            .AddOrderProcessing()
-            .AddPersistence(builder.Configuration)
-            .AddFixAcceptor(builder.Configuration);
+        builder.Services.AddOrderAccumulator(builder.Configuration);
         return builder.Build();
     }
 

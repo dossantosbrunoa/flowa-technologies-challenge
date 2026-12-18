@@ -36,16 +36,26 @@ public sealed class ExactDecimalConverter : JsonConverter<decimal>
         writer.WriteNumberValue(value);
 
     private static bool IsSameNumber(string jsonNumber, decimal value) =>
-        Canonical(jsonNumber) == Canonical(value.ToString(CultureInfo.InvariantCulture));
+        Canonical(jsonNumber) is { } canonical
+        && canonical == Canonical(value.ToString(CultureInfo.InvariantCulture));
 
-    /// <summary>Sign, significant digits and scale, without leading or trailing zeros.</summary>
-    private static (bool Negative, string Digits, int Scale) Canonical(string number)
+    /// <summary>
+    /// Sign, significant digits and scale, without leading or trailing zeros. Null when the exponent is
+    /// too large to be read: <see cref="decimal"/> still parses such a number when it rounds to zero.
+    /// </summary>
+    private static (bool Negative, string Digits, int Scale)? Canonical(string number)
     {
         var negative = number.StartsWith('-');
         var unsigned = negative ? number[1..] : number;
 
         var exponentIndex = unsigned.IndexOfAny(['e', 'E']);
-        var exponent = exponentIndex < 0 ? 0 : int.Parse(unsigned[(exponentIndex + 1)..], CultureInfo.InvariantCulture);
+        var exponent = 0;
+        if (exponentIndex >= 0 && !int.TryParse(
+            unsigned[(exponentIndex + 1)..], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out exponent))
+        {
+            return null;
+        }
+
         var mantissa = exponentIndex < 0 ? unsigned : unsigned[..exponentIndex];
 
         var pointIndex = mantissa.IndexOf('.');

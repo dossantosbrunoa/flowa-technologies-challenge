@@ -1,6 +1,6 @@
 import type { SubmitOrderResult } from '../api/orders'
 import { describeOrder } from '../format'
-import type { CreateOrderRequest } from '../types/orders'
+import type { CreateOrderRequest, RejectionReason } from '../types/orders'
 
 export interface Submission {
   order: CreateOrderRequest
@@ -19,8 +19,13 @@ interface View {
   label: string
   text: string
   orderId?: string
-  serverMessage?: string
+  reason?: string
   showOrder: boolean
+}
+
+const REJECTION_TEXTS: Record<RejectionReason, string> = {
+  ExposureLimitExceeded: 'O limite de exposição financeira do símbolo seria ultrapassado.',
+  Other: 'O motivo não foi informado.',
 }
 
 const DO_NOT_RESEND = 'Não reenvie a ordem sem antes confirmar se ela foi processada.'
@@ -33,7 +38,6 @@ function toView({ result }: Submission): View {
         label: 'Aceita',
         text: 'A ordem foi aceita.',
         orderId: result.orderId,
-        serverMessage: result.message,
         showOrder: true,
       }
     case 'rejected':
@@ -42,7 +46,7 @@ function toView({ result }: Submission): View {
         label: 'Rejeitada',
         text: 'A ordem foi rejeitada e não foi executada.',
         orderId: result.orderId,
-        serverMessage: result.message,
+        reason: REJECTION_TEXTS[result.reason],
         showOrder: true,
       }
     case 'validation':
@@ -116,10 +120,10 @@ export function OrderResult({ submitting, submission }: OrderResultProps) {
                   <dd className="order-id">{view.orderId}</dd>
                 </>
               )}
-              {view.serverMessage && (
+              {view.reason && (
                 <>
-                  <dt>Mensagem</dt>
-                  <dd>{view.serverMessage}</dd>
+                  <dt>Motivo</dt>
+                  <dd>{view.reason}</dd>
                 </>
               )}
             </dl>
