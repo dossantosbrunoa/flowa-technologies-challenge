@@ -1,9 +1,9 @@
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
-using OrderGenerator.Application.Orders;
+using OrderGenerator.Application.Results;
 using OrderGenerator.Domain.Orders;
-using OrderGenerator.Tests.Application.Orders;
+using OrderGenerator.Tests.Application.Gateways;
 
 namespace OrderGenerator.Tests.Controllers;
 
@@ -26,7 +26,7 @@ public class OrdersControllerTests(OrderGeneratorFactory factory)
     public async Task GivenValidOrder_WhenPosting_ThenSubmitsOrderAndReturnsAcceptedWithOrderId(
         string symbol, string side, Symbol expectedSymbol, OrderSide expectedSide)
     {
-        var gateway = new FakeOrderSubmissionGateway(SubmissionOutcome.Accepted);
+        var gateway = new FakeOrderSubmissionGateway(OrderSubmissionOutcome.Accepted);
         using var client = OrdersApi.CreateClient(factory, gateway);
 
         using var response = await OrdersApi.PostJsonAsync(client,
@@ -55,7 +55,7 @@ public class OrdersControllerTests(OrderGeneratorFactory factory)
     [InlineData(10, "35")]
     public async Task GivenBoundaryQuantityAndPrice_WhenPosting_ThenOrderIsSubmitted(int quantity, string price)
     {
-        var gateway = new FakeOrderSubmissionGateway(SubmissionOutcome.Accepted);
+        var gateway = new FakeOrderSubmissionGateway(OrderSubmissionOutcome.Accepted);
         using var client = OrdersApi.CreateClient(factory, gateway);
 
         using var response = await OrdersApi.PostJsonAsync(client,
@@ -74,7 +74,7 @@ public class OrdersControllerTests(OrderGeneratorFactory factory)
     [InlineData("0.010", "0.01")]
     public async Task GivenPriceInExactAlternativeNotation_WhenPosting_ThenSubmitsSameValue(string price, string expected)
     {
-        var gateway = new FakeOrderSubmissionGateway(SubmissionOutcome.Accepted);
+        var gateway = new FakeOrderSubmissionGateway(OrderSubmissionOutcome.Accepted);
         using var client = OrdersApi.CreateClient(factory, gateway);
 
         using var response = await OrdersApi.PostJsonAsync(client,
@@ -87,7 +87,7 @@ public class OrdersControllerTests(OrderGeneratorFactory factory)
     [Fact]
     public async Task GivenEnumNamesInDifferentCase_WhenPosting_ThenOrderIsSubmitted()
     {
-        var gateway = new FakeOrderSubmissionGateway(SubmissionOutcome.Accepted);
+        var gateway = new FakeOrderSubmissionGateway(OrderSubmissionOutcome.Accepted);
         using var client = OrdersApi.CreateClient(factory, gateway);
 
         using var response = await OrdersApi.PostJsonAsync(client,
@@ -102,7 +102,7 @@ public class OrdersControllerTests(OrderGeneratorFactory factory)
     [Fact]
     public async Task GivenGatewayRejectsOrder_WhenPosting_ThenReturns200WithRejectedStatusAndOrderId()
     {
-        var gateway = new FakeOrderSubmissionGateway(SubmissionOutcome.Rejected);
+        var gateway = new FakeOrderSubmissionGateway(OrderSubmissionOutcome.Rejected);
         using var client = OrdersApi.CreateClient(factory, gateway);
 
         using var response = await OrdersApi.PostJsonAsync(client, OrdersApi.ValidBody);
@@ -111,13 +111,13 @@ public class OrdersControllerTests(OrderGeneratorFactory factory)
         var body = await ReadJsonAsync(response);
         Assert.Equal(Assert.Single(gateway.Received).Id, body.GetProperty("orderId").GetGuid());
         Assert.Equal("Rejected", body.GetProperty("status").GetString());
-        Assert.Equal("Financial exposure limit exceeded.", body.GetProperty("message").GetString());
+        Assert.Equal("Order rejected by the order processor.", body.GetProperty("message").GetString());
     }
 
     [Fact]
     public async Task GivenGatewayUnavailable_WhenPosting_ThenReturns503ProblemWithoutOrderId()
     {
-        var gateway = new FakeOrderSubmissionGateway(SubmissionOutcome.Unavailable);
+        var gateway = new FakeOrderSubmissionGateway(OrderSubmissionOutcome.Unavailable);
         using var client = OrdersApi.CreateClient(factory, gateway);
 
         using var response = await OrdersApi.PostJsonAsync(client, OrdersApi.ValidBody);
@@ -133,7 +133,7 @@ public class OrdersControllerTests(OrderGeneratorFactory factory)
     [Fact]
     public async Task GivenGatewayResultUnknown_WhenPosting_ThenReturns504ProblemWithOrderId()
     {
-        var gateway = new FakeOrderSubmissionGateway(SubmissionOutcome.Unknown);
+        var gateway = new FakeOrderSubmissionGateway(OrderSubmissionOutcome.Unknown);
         using var client = OrdersApi.CreateClient(factory, gateway);
 
         using var response = await OrdersApi.PostJsonAsync(client, OrdersApi.ValidBody);
@@ -219,7 +219,7 @@ public class OrdersControllerTests(OrderGeneratorFactory factory)
     public async Task GivenInvalidRequest_WhenPosting_ThenReturns400WithFieldErrorAndDoesNotSubmit(
         string json, string expectedErrorKey, string expectedMessage)
     {
-        var gateway = new FakeOrderSubmissionGateway(SubmissionOutcome.Accepted);
+        var gateway = new FakeOrderSubmissionGateway(OrderSubmissionOutcome.Accepted);
         using var client = OrdersApi.CreateClient(factory, gateway);
 
         using var response = await OrdersApi.PostJsonAsync(client, json);
@@ -242,7 +242,7 @@ public class OrdersControllerTests(OrderGeneratorFactory factory)
     [Fact]
     public async Task GivenEmptyObject_WhenPosting_ThenReturnsRequiredErrorForEveryField()
     {
-        var gateway = new FakeOrderSubmissionGateway(SubmissionOutcome.Accepted);
+        var gateway = new FakeOrderSubmissionGateway(OrderSubmissionOutcome.Accepted);
         using var client = OrdersApi.CreateClient(factory, gateway);
 
         using var response = await OrdersApi.PostJsonAsync(client, "{}");
@@ -264,7 +264,7 @@ public class OrdersControllerTests(OrderGeneratorFactory factory)
     [Fact]
     public async Task GivenEmptyAndOutOfRangeFields_WhenPosting_ThenReturnsOneErrorPerField()
     {
-        var gateway = new FakeOrderSubmissionGateway(SubmissionOutcome.Accepted);
+        var gateway = new FakeOrderSubmissionGateway(OrderSubmissionOutcome.Accepted);
         using var client = OrdersApi.CreateClient(factory, gateway);
 
         using var response = await OrdersApi.PostJsonAsync(client,
@@ -281,7 +281,7 @@ public class OrdersControllerTests(OrderGeneratorFactory factory)
     [Fact]
     public async Task GivenNonJsonContentType_WhenPosting_ThenReturns415AndDoesNotSubmit()
     {
-        var gateway = new FakeOrderSubmissionGateway(SubmissionOutcome.Accepted);
+        var gateway = new FakeOrderSubmissionGateway(OrderSubmissionOutcome.Accepted);
         using var client = OrdersApi.CreateClient(factory, gateway);
 
         using var response = await client.PostAsync(OrdersApi.Route, new StringContent(OrdersApi.ValidBody));

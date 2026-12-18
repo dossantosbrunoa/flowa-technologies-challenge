@@ -1,7 +1,10 @@
+using System.Collections.Concurrent;
 using Microsoft.Extensions.Logging.Abstractions;
 using QuickFix;
 using QuickFix.Fields;
+using QuickFix.FIX44;
 using QuickFix.Store;
+using Message = QuickFix.Message;
 
 namespace OrderGenerator.Tests.Infrastructure.Fix;
 
@@ -11,12 +14,15 @@ namespace OrderGenerator.Tests.Infrastructure.Fix;
 internal sealed class TestFixAcceptor : IApplication, IDisposable
 {
     private readonly ThreadedSocketAcceptor _acceptor;
+    private readonly SessionID _sessionId;
     private int _heartbeatsReceived;
     private int _logoutsReceived;
+    private int _otherMessagesReceived;
     private volatile bool _isLoggedOn;
 
     public TestFixAcceptor(int port, string senderCompId, string targetCompId)
     {
+        _sessionId = new SessionID("FIX.4.4", senderCompId, targetCompId);
         var defaults = new SettingsDictionary();
         defaults.SetString(SessionSettings.CONNECTION_TYPE, "acceptor");
         defaults.SetString(SessionSettings.SOCKET_ACCEPT_HOST, "127.0.0.1");
@@ -29,7 +35,7 @@ internal sealed class TestFixAcceptor : IApplication, IDisposable
 
         var settings = new SessionSettings();
         settings.Set(defaults);
-        settings.Set(new SessionID("FIX.4.4", senderCompId, targetCompId), new SettingsDictionary());
+        settings.Set(_sessionId, new SettingsDictionary());
 
         _acceptor = new ThreadedSocketAcceptor(
             this, new MemoryStoreFactory(), settings, NullLoggerFactory.Instance, null);
@@ -40,6 +46,16 @@ internal sealed class TestFixAcceptor : IApplication, IDisposable
     public int HeartbeatsReceived => Volatile.Read(ref _heartbeatsReceived);
 
     public int LogoutsReceived => Volatile.Read(ref _logoutsReceived);
+
+    /// <summary>Application messages received other than orders.</summary>
+    public int OtherMessagesReceived => Volatile.Read(ref _otherMessagesReceived);
+
+    public ConcurrentQueue<NewOrderSingle> OrdersReceived { get; } = new();
+
+    /// <summary>Called for each order received; by default, orders are not answered.</summary>
+    public Action<NewOrderSingle> OnOrder { get; set; } = _ => { };
+
+    public bool Send(Message message) => Session.SendToTarget(message, _sessionId);
 
     public void Start() => _acceptor.Start();
 
@@ -78,5 +94,14 @@ internal sealed class TestFixAcceptor : IApplication, IDisposable
 
     public void FromApp(Message message, SessionID sessionID)
     {
+        if (message is NewOrderSingle order)
+        {
+            OrdersReceived.Enqueue(order);
+            OnOrder(order);
+        }
+        else
+        {
+            Interlocked.Increment(ref _otherMessagesReceived);
+        }
     }
 }

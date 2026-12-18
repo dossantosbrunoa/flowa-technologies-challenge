@@ -1,10 +1,11 @@
+using OrderGenerator.Application.Results;
+using OrderGenerator.Tests.Application.Gateways;
+
 using System.Globalization;
 using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Hosting;
-using OrderGenerator.Application.Orders;
 using OrderGenerator.Domain.Orders;
-using OrderGenerator.Tests.Application.Orders;
 using OrderGenerator.Tests.Controllers;
 
 namespace OrderGenerator.Tests;
@@ -90,7 +91,7 @@ public class OpenApiDocumentTests(OrderGeneratorFactory factory)
     public async Task GivenDocumentedRequestExample_WhenPosted_ThenOrderIsAccepted()
     {
         var example = (await GetDocumentAsync())["components"]!["schemas"]!["CreateOrderRequest"]!["examples"]![0]!;
-        var gateway = new FakeOrderSubmissionGateway(SubmissionOutcome.Accepted);
+        var gateway = new FakeOrderSubmissionGateway(OrderSubmissionOutcome.Accepted);
         using var client = OrdersApi.CreateClient(factory, gateway);
 
         using var response = await OrdersApi.PostJsonAsync(client, example.ToJsonString());
@@ -108,7 +109,7 @@ public class OpenApiDocumentTests(OrderGeneratorFactory factory)
         var minPrice = Number(properties["price"]!["minimum"]);
         var maxPrice = Number(properties["price"]!["maximum"]);
         var priceStep = Number(properties["price"]!["multipleOf"]);
-        var gateway = new FakeOrderSubmissionGateway(SubmissionOutcome.Accepted);
+        var gateway = new FakeOrderSubmissionGateway(OrderSubmissionOutcome.Accepted);
         using var client = OrdersApi.CreateClient(factory, gateway);
 
         Assert.Equal(HttpStatusCode.OK, await PostAsync(client, minQuantity, minPrice));

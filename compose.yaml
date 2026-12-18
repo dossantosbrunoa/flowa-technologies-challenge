@@ -1,7 +1,8 @@
-# Local development only: runs the OrderAccumulator, the OrderGenerator API (simulated order
-# processing, Development environment) and the frontend with a single command.
+# Local development only: runs the OrderAccumulator, the OrderGenerator API (Development
+# environment) and the frontend with a single command.
 #   docker compose up --build
-# Choose the simulated result with ORDER_SIMULATION_OUTCOME (Accepted, Rejected, Unavailable, Timeout).
+# The exposure limit is not evaluated yet: every order gets the same provisional answer, chosen with
+# PROVISIONAL_ORDER_OUTCOME (Accepted or Rejected).
 # Ports are bound to 127.0.0.1 only. The FIX session (port 9878) stays inside the Compose network.
 # The services do not depend on each other: the OrderGenerator keeps retrying the FIX connection.
 # stop_grace_period covers the up to 10 s QuickFIX/n waits for the counterparty's Logout reply.
@@ -15,6 +16,7 @@ services:
     environment:
       DOTNET_ENVIRONMENT: Development
       Fix__AcceptHost: 0.0.0.0
+      ProvisionalOrderResponse__Outcome: ${PROVISIONAL_ORDER_OUTCOME:-Accepted}
     stop_grace_period: 15s
 
   ordergenerator:
@@ -25,8 +27,6 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       Fix__Host: orderaccumulator
-      OrderSimulation__Outcome: ${ORDER_SIMULATION_OUTCOME:-Accepted}
-      OrderSimulation__DelayMilliseconds: ${ORDER_SIMULATION_DELAY_MS:-800}
     ports:
       - "127.0.0.1:5077:8080"
 

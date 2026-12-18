@@ -1,14 +1,12 @@
-using OrderGenerator.Application.Orders;
-using OrderGenerator.Controllers;
-using OrderGenerator.Infrastructure.Fix;
-using OrderGenerator.Infrastructure.Simulation;
+using OrderGenerator.Application.Extensions;
+using OrderGenerator.Controllers.Extensions;
+using OrderGenerator.Infrastructure.Extensions;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services
     .AddOrderGeneratorApi()
     .AddOrderSubmission()
-    .AddSimulatedOrderGateway(builder.Configuration)
     .AddFixInitiator(builder.Configuration);
 
 var app = builder.Build();

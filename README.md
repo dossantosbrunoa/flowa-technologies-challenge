@@ -1,17 +1,17 @@
 # Flowa Challenge — OrderGenerator & OrderAccumulator
 
-Duas aplicações C# independentes que trocarão ordens via FIX 4.4: o OrderGenerator envia ordens a partir de um formulário web e o OrderAccumulator controla a exposição financeira por símbolo.
+Duas aplicações C# independentes que trocam ordens via FIX 4.4: o OrderGenerator envia ordens a partir de um formulário web e o OrderAccumulator as responde. O controle da exposição financeira por símbolo ainda será implementado.
 
 >  This is a challenge by [Coodesh](https://coodesh.com/)
 
 ## Estado atual
 
-Em desenvolvimento. A **sessão FIX 4.4** entre as aplicações já é estabelecida (Logon, Heartbeat, reconexão e Logout), mas **nenhuma ordem trafega por ela ainda**: o processamento das ordens continua **simulado** e as regras de exposição não foram implementadas.
+Em desenvolvimento. O fluxo completo já funciona: a ordem sai do formulário, é enviada ao OrderAccumulator como **NewOrderSingle** e a resposta (**ExecutionReport**) aparece na página. A decisão de aceitar ou rejeitar ainda é **provisória**, definida por configuração: **o limite de exposição não é avaliado**.
 
-- OrderGenerator: aplicação ASP.NET Core que expõe `GET /health` (retorna `Healthy`) e `POST /api/orders`, que valida a ordem e a submete a um **processamento simulado** (nenhuma ordem é enviada a outro sistema).
-- OrderGenerator.Web: frontend React com formulário de nova ordem que consome `POST /api/orders` e apresenta o resultado (aceita, rejeitada, dados inválidos, indisponível, resultado desconhecido ou falha). Exibe aviso de modo simulado.
+- OrderGenerator: aplicação ASP.NET Core que expõe `GET /health` (retorna `Healthy`) e `POST /api/orders`, que valida a ordem, envia-a ao OrderAccumulator via FIX e aguarda a resposta por até 10 s.
+- OrderGenerator.Web: frontend React com formulário de nova ordem que consome `POST /api/orders` e apresenta o resultado (aceita, rejeitada, dados inválidos, indisponível, resultado desconhecido ou falha). Exibe aviso de processamento provisório.
 - Documentação da API com OpenAPI e Swagger UI (somente em Development).
-- OrderAccumulator: Worker Service que aceita a sessão FIX (acceptor) do OrderGenerator; mensagens de aplicação, inclusive ordens, ainda são recusadas (BusinessMessageReject).
+- OrderAccumulator: Worker Service que aceita a sessão FIX (acceptor), recebe cada NewOrderSingle e responde com um ExecutionReport `New` ou `Rejected`. Ordens com símbolo, lado, tipo, quantidade ou preço não suportados são sempre rejeitadas.
 - Sessão FIX: o OrderGenerator (initiator) conecta-se ao OrderAccumulator (acceptor) via QuickFIX/n. Cada aplicação inicia sem depender da outra; o initiator tenta conectar a cada 5 s até conseguir e reconecta sozinho após quedas. Ao encerrar, cada lado envia Logout antes de desconectar.
 
 ## Tecnologias
@@ -34,6 +34,7 @@ src/OrderGenerator.Web/       Frontend React + TypeScript (Vite)
 src/OrderAccumulator/         Aplicação Worker Service
 tests/OrderGenerator.Tests/   Testes xUnit do OrderGenerator
 tests/OrderAccumulator.Tests/ Testes xUnit do OrderAccumulator
+tests/FlowaChallenge.IntegrationTests/ Testes xUnit com as duas aplicações conectadas via FIX
 compose.yaml                  Execução local de todos os serviços com Docker Compose
 ```
 
@@ -61,7 +62,7 @@ npm test
 npm run build
 ```
 
-Os testes da sessão FIX sobem uma contraparte QuickFIX/n dentro do próprio projeto de teste, em portas livres e com intervalos de 1 s, e cobrem Logon, Heartbeat, reconexão, inicialização sem contraparte e Logout no encerramento; a validação da seção `Fix` também é testada nas duas aplicações. Os testes HTTP do OrderGenerator removem o initiator FIX, para não tentar conectar em `127.0.0.1:9878`.
+Os testes da sessão FIX sobem uma contraparte QuickFIX/n dentro do próprio projeto de teste, em portas livres e com intervalos de 1 s, e cobrem Logon, Heartbeat, reconexão, inicialização sem contraparte e Logout no encerramento; a validação da seção `Fix` também é testada nas duas aplicações. Também cobrem o mapeamento das mensagens, validadas contra o dicionário FIX 4.4, e os resultados do envio (aceita, rejeitada, sem sessão, sem resposta, queda da sessão). Os testes de integração executam as duas aplicações no mesmo processo, de `POST /api/orders` até a resposta do OrderAccumulator. Os testes HTTP do OrderGenerator removem o initiator FIX, para não tentar conectar em `127.0.0.1:9878`.
 
 Os testes do frontend ficam em `src/OrderGenerator.Web/tests/` (estrutura espelhando `src/`) e cobrem as regras de validação e máscaras, o cliente da API (com `fetch` simulado) e os componentes e estados da tela. O `npm test` executa `scripts/test.mjs`, que inicia o Vitest com a letra da unidade em maiúsculo: no Windows, um terminal aberto em `c:\...` faria o Vitest carregar duas cópias do seu runner e todas as suítes falhariam.
 
@@ -75,20 +76,27 @@ Na raiz do repositório:
 docker compose up --build
 ```
 
-Sobe três serviços: `orderaccumulator` (Worker Service, acceptor FIX), `ordergenerator` (API em Development, com processamento simulado) e `web` (frontend no servidor de desenvolvimento do Vite, com o proxy `/api` apontando para a API dentro da rede do compose). As portas ficam acessíveis apenas em `127.0.0.1`:
+Sobe três serviços: `orderaccumulator` (Worker Service, acceptor FIX), `ordergenerator` (API em Development) e `web` (frontend no servidor de desenvolvimento do Vite, com o proxy `/api` apontando para a API dentro da rede do compose). As portas ficam acessíveis apenas em `127.0.0.1`:
 
 - Frontend: http://localhost:5173
 - API: http://localhost:5077 (`/health`, `/api/orders`, `/swagger`)
 
 A sessão FIX usa a rede interna do compose (`ordergenerator` conecta em `orderaccumulator:9878`); a porta 9878 não é publicada no host. Os logs de cada serviço (`docker compose logs ordergenerator`) mostram o Logon e o Logout da sessão.
 
-O resultado simulado é escolhido por variáveis de ambiente (padrão `Accepted` e 800 ms). Por exemplo, em Bash:
+A resposta provisória a todas as ordens é escolhida pela variável `PROVISIONAL_ORDER_OUTCOME` (`Accepted`, padrão, ou `Rejected`). Por exemplo, em Bash:
 
 ```bash
-ORDER_SIMULATION_OUTCOME=Rejected docker compose up --build
+PROVISIONAL_ORDER_OUTCOME=Rejected docker compose up --build
 ```
 
-No PowerShell: `$env:ORDER_SIMULATION_OUTCOME='Timeout'; docker compose up --build` (remova depois com `Remove-Item Env:ORDER_SIMULATION_OUTCOME`). Valores: `Accepted`, `Rejected`, `Unavailable`, `Timeout`; o atraso é definido por `ORDER_SIMULATION_DELAY_MS`.
+No PowerShell: `$env:PROVISIONAL_ORDER_OUTCOME='Rejected'; docker compose up --build` (remova depois com `Remove-Item Env:PROVISIONAL_ORDER_OUTCOME`).
+
+Os demais resultados podem ser vistos na página agindo sobre o OrderAccumulator:
+
+| Comando | Resultado de uma nova ordem |
+|---|---|
+| `docker compose stop orderaccumulator` | Serviço indisponível: a ordem não é enviada (volte com `start`) |
+| `docker compose pause orderaccumulator` | Resultado desconhecido após 10 s, se enviada logo após o comando (volte com `unpause`) |
 
 Para encerrar: `Ctrl+C` e `docker compose down`. As imagens copiam o código no build: após alterar o código, execute novamente com `--build`. Para ciclos rápidos com recarga automática, use a execução individual abaixo. Não é possível usar as duas formas ao mesmo tempo, pois ambas usam as portas 5077 e 5173.
 
@@ -107,7 +115,29 @@ OrderAccumulator, em outro terminal (encerre com Ctrl+C):
 dotnet run --project src/OrderAccumulator
 ```
 
-As duas aplicações podem ser iniciadas em qualquer ordem. Enquanto o OrderAccumulator não estiver disponível, a API funciona normalmente e o log do OrderGenerator registra a cada tentativa um erro `Connection failed` do QuickFIX/n. Quando ambos estão no ar, os logs mostram `FIX session ... logged on`.
+As duas aplicações podem ser iniciadas em qualquer ordem. Enquanto o OrderAccumulator não estiver disponível, a API responde 503 às ordens e o log do OrderGenerator registra a cada tentativa um erro `Connection failed` do QuickFIX/n. Quando ambos estão no ar, os logs mostram `FIX session ... logged on`.
+
+### Acompanhar uma ordem nos logs
+
+Cada etapa registra uma linha iniciada por `Order <ID>`, com o mesmo ID exibido na página (é também o ClOrdID da mensagem FIX):
+
+```bash
+docker compose logs -f ordergenerator orderaccumulator
+```
+
+| Aplicação | Etapa |
+|---|---|
+| OrderGenerator | `received`: ordem recebida pela API |
+| OrderGenerator | `sending NewOrderSingle` |
+| OrderAccumulator | `NewOrderSingle received` |
+| OrderAccumulator | `provisional decision` |
+| OrderAccumulator | `sending ExecutionReport` |
+| OrderGenerator | `ExecutionReport ... received after N ms` |
+| OrderGenerator | `submission finished as ...` |
+
+Falta de sessão, tempo esgotado, queda da sessão e respostas atrasadas aparecem como `warn`, com o mesmo ID. Na execução individual, as mesmas linhas aparecem no terminal de cada aplicação.
+
+Para ver também as mensagens FIX brutas durante uma depuração local, defina `Logging__LogLevel__QuickFix=Information` na aplicação desejada.
 
 ### Configuração da sessão FIX
 
@@ -118,12 +148,13 @@ Seção `Fix` do `appsettings.json` de cada aplicação, que pode ser sobrescrit
 | OrderGenerator | `Host` / `Port` | `127.0.0.1` / `9878` |
 | OrderGenerator | `SenderCompId` / `TargetCompId` | `ORDER_GENERATOR` / `ORDER_ACCUMULATOR` |
 | OrderGenerator | `HeartbeatIntervalSeconds` / `ReconnectIntervalSeconds` | `15` / `5` |
+| OrderGenerator | `OrderResponseTimeoutSeconds` | `10` (espera pelo ExecutionReport) |
 | OrderAccumulator | `AcceptHost` / `Port` | `127.0.0.1` / `9878` |
 | OrderAccumulator | `SenderCompId` / `TargetCompId` | `ORDER_ACCUMULATOR` / `ORDER_GENERATOR` |
 
-O acceptor adota o intervalo de heartbeat proposto pelo initiator no Logon. Configuração inválida impede a inicialização com uma mensagem indicando a chave. Os números de sequência ficam em memória e são reiniciados a cada Logon (decisão temporária; ver `docs/ARCHITECTURE.md`). Os logs internos do QuickFIX/n (categoria `QuickFix`) aparecem só a partir de `Warning`, o que mantém as mensagens FIX brutas fora dos logs padrão.
+O acceptor adota o intervalo de heartbeat proposto pelo initiator no Logon. Configuração inválida impede a inicialização com uma mensagem indicando a chave. Os números de sequência ficam em memória e são reiniciados a cada Logon: uma mensagem em trânsito durante uma queda se perde e não é reenviada (ver `docs/ARCHITECTURE.md`). A resposta provisória do OrderAccumulator fica em `ProvisionalOrderResponse__Outcome` (`Accepted` ou `Rejected`); sem configuração, como fora do ambiente Development, todas as ordens são rejeitadas. Os logs internos do QuickFIX/n (categoria `QuickFix`) aparecem só a partir de `Warning`, o que mantém as mensagens FIX brutas fora dos logs padrão.
 
-### API de ordens (simulada)
+### API de ordens
 
 ```bash
 curl -X POST http://localhost:5077/api/orders \
@@ -137,15 +168,13 @@ Campos: `symbol` (`PETR4`, `VALE3`, `VIIA4`), `side` (`Buy`, `Sell`), `quantity`
 |---|---|
 | 200 | Ordem respondida: `status` `Accepted` ou `Rejected`, com `orderId` e `message` |
 | 400 | Requisição inválida (ValidationProblemDetails). `errors` usa o nome do campo: `<Campo> is required.` (ausente ou `null`), `<Campo> has an invalid value.` (valor que não pode ser lido) ou a mensagem da regra violada; problemas no corpo inteiro usam a chave `body` |
-| 503 | Serviço indisponível; a ordem não foi enviada |
+| 503 | Sem sessão FIX com o OrderAccumulator; a ordem não foi enviada |
 | 504 | Resultado desconhecido (`orderId` incluído); não reenviar sem confirmar o resultado |
 | 500 | Falha técnica genérica, sem detalhes internos |
 
-O resultado simulado é definido localmente em `src/OrderGenerator/appsettings.Development.json` (seção `OrderSimulation`): `Outcome` = `Accepted`, `Rejected`, `Unavailable` ou `Timeout`, e `DelayMilliseconds` (0 a 10000). Também é possível sobrescrever por variável de ambiente, por exemplo `OrderSimulation__Outcome=Rejected`. A simulação só funciona no ambiente `Development`; em outros ambientes a API responde 503.
-
 ### Frontend
 
-Com o OrderGenerator em execução (porta 5077), em outro terminal:
+Com o OrderGenerator (porta 5077) e o OrderAccumulator em execução, em outro terminal:
 
 ```bash
 cd src/OrderGenerator.Web
@@ -155,7 +184,7 @@ npm run dev
 
 Acesse http://localhost:5173. Em desenvolvimento, o Vite encaminha `/api` para `http://localhost:5077` (proxy local, sem CORS). O formulário valida os campos durante a digitação e antes do envio, e a API continua sendo a autoridade das validações. A quantidade aceita somente dígitos (até 99.999); letras, sinais e separadores decimais são recusados com uma mensagem. O preço usa máscara com vírgula automática, preenchida da direita para a esquerda (digitar `3550` resulta em `35,50`), até 999,99; ao colar, valores como `35.5` ou `35,5` viram `35,50` e textos inválidos são recusados. Nenhum valor é arredondado ou alterado silenciosamente. O botão fica bloqueado durante o envio e não há reenvio automático: em resultado desconhecido ou falha, a tela orienta a não reenviar sem confirmar o resultado. Com o backend parado, o proxy responde 502 e a tela mostra falha técnica.
 
-Para ver os demais resultados, reinicie o backend com outro cenário (`OrderSimulation__Outcome`, descrito acima).
+Para ver uma rejeição, reinicie o OrderAccumulator com `ProvisionalOrderResponse__Outcome=Rejected`; para ver indisponibilidade, encerre-o.
 
 ### Documentação da API (somente Development)
 

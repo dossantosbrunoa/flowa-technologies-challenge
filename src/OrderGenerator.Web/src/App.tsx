@@ -32,9 +32,9 @@ export default function App() {
     <div className="page">
       <header className="page-header">
         <h1>Nova ordem</h1>
-        <p className="simulation-notice" role="note">
-          <strong>Modo simulado.</strong> O processamento das ordens é simulado pelo backend: nenhuma ordem é
-          enviada ao mercado ou a outro sistema.
+        <p className="provisional-notice" role="note">
+          <strong>Processamento provisório.</strong> A ordem é enviada ao OrderAccumulator via FIX, mas o limite
+          de exposição ainda não é avaliado: a resposta não indica que o limite foi verificado.
         </p>
       </header>
       <main className="layout">

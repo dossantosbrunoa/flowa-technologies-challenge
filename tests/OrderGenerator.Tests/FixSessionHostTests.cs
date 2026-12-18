@@ -5,7 +5,8 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-using OrderGenerator.Infrastructure.Fix;
+using OrderGenerator.Infrastructure.Fix.Sessions;
+using OrderGenerator.Infrastructure.Options;
 using OrderGenerator.Tests.Infrastructure.Fix;
 using static OrderGenerator.Tests.Infrastructure.Fix.FixTestSupport;
 
@@ -37,8 +38,8 @@ public class FixSessionHostTests
             .ConfigureLogging(logging => logging.AddProvider(logs)));
 
         // Resolving the services starts the host, including the FIX initiator.
-        var state = factory.Services.GetRequiredService<FixSessionState>();
-        Assert.True(await WaitUntilAsync(() => state.IsLoggedOn && acceptor.IsLoggedOn));
+        var options = factory.Services.GetRequiredService<IOptions<FixSessionOptions>>().Value;
+        Assert.True(await WaitUntilAsync(() => IsLoggedOn(options) && acceptor.IsLoggedOn));
         Assert.True(await WaitUntilAsync(() => acceptor.HeartbeatsReceived >= 1));
 
         var entries = logs.Entries.ToArray();
@@ -61,6 +62,19 @@ public class FixSessionHostTests
 
         var exception = Assert.Throws<OptionsValidationException>(() => factory.Services);
         Assert.Contains("Fix:Port must be between 1 and 65535.", exception.Failures);
+    }
+
+    [Fact]
+    public void GivenInvalidResponseTimeout_WhenStarting_ThenStartupFailsWithConfigurationMessage()
+    {
+        using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder
+            .ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Fix:OrderResponseTimeoutSeconds"] = "0",
+            })));
+
+        var exception = Assert.Throws<OptionsValidationException>(() => factory.Services);
+        Assert.Contains("Fix:OrderResponseTimeoutSeconds must be at least 1.", exception.Failures);
     }
 
     private sealed record LogEntry(string Category, LogLevel Level, string Message);
