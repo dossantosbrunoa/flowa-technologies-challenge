@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
-using OrderGenerator.Application.Orders;
+using OrderGenerator.Application.Results;
+using OrderGenerator.Application.Services;
 using OrderGenerator.Controllers.Contracts;
 using OrderGenerator.Domain.Orders;
 
@@ -7,13 +8,13 @@ namespace OrderGenerator.Controllers;
 
 [ApiController]
 [Route("api/orders")]
-public sealed class OrdersController(OrderSubmissionService submissionService) : ControllerBase
+public sealed class OrdersController(IOrderSubmissionService submissionService) : ControllerBase
 {
     private const string ProblemJson = "application/problem+json";
 
     [HttpPost]
     [EndpointSummary("Submit a new order")]
-    [EndpointDescription("Validates and submits a new order. Order processing is currently simulated; no order is sent to an external system.")]
+    [EndpointDescription("Validates a new order, sends it to the OrderAccumulator and waits for its answer. The financial exposure limit is not evaluated yet.")]
     [ProducesResponseType<CreateOrderResponse>(StatusCodes.Status200OK, "application/json",
         Description = "The order was answered: status is Accepted or Rejected.")]
     [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest, ProblemJson,
@@ -34,18 +35,18 @@ public sealed class OrdersController(OrderSubmissionService submissionService) :
 
         return result.Outcome switch
         {
-            SubmissionOutcome.Accepted => Ok(new CreateOrderResponse(
+            OrderSubmissionOutcome.Accepted => Ok(new CreateOrderResponse(
                 result.OrderId, OrderStatus.Accepted, "Order accepted successfully.")),
 
-            SubmissionOutcome.Rejected => Ok(new CreateOrderResponse(
-                result.OrderId, OrderStatus.Rejected, "Financial exposure limit exceeded.")),
+            OrderSubmissionOutcome.Rejected => Ok(new CreateOrderResponse(
+                result.OrderId, OrderStatus.Rejected, "Order rejected by the order processor.")),
 
-            SubmissionOutcome.Unavailable => ProblemResult(
+            OrderSubmissionOutcome.Unavailable => ProblemResult(
                 StatusCodes.Status503ServiceUnavailable,
                 "Order service unavailable",
                 "The order was not submitted because the order service is unavailable."),
 
-            SubmissionOutcome.Unknown => ProblemResult(
+            OrderSubmissionOutcome.Unknown => ProblemResult(
                 StatusCodes.Status504GatewayTimeout,
                 "Order result unknown",
                 "No answer was received in time. The order may or may not have been processed; do not resubmit it without confirming its result.",

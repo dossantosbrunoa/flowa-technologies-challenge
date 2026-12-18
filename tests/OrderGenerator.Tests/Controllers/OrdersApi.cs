@@ -1,9 +1,10 @@
+using OrderGenerator.Application.Gateways;
+
 using System.Net.Http.Headers;
 using System.Text;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
-using OrderGenerator.Application.Orders;
 
 namespace OrderGenerator.Tests.Controllers;
 

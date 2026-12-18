@@ -1,6 +1,9 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using OrderAccumulator.Infrastructure.Fix.Sessions;
+using OrderAccumulator.Infrastructure.Options;
+using QuickFix;
 
 namespace OrderAccumulator.Tests.Infrastructure.Fix;
 
@@ -22,6 +25,10 @@ internal static class FixTestSupport
 
         return condition();
     }
+
+    /// <summary>Whether the application's own session, identified by its options, is logged on.</summary>
+    public static bool IsLoggedOn(FixSessionOptions options) =>
+        Session.LookupSession(FixSessionSettingsFactory.CreateSessionId(options)) is { IsLoggedOn: true };
 
     public static int GetFreePort()
     {

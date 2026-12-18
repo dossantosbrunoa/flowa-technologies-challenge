@@ -3,7 +3,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using OrderGenerator.Infrastructure.Fix;
+using OrderGenerator.Infrastructure.Fix.Sessions;
 
 namespace OrderGenerator.Tests;
 

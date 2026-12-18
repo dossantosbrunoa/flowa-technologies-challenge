@@ -22,10 +22,12 @@ afterEach(() => {
 })
 
 describe('App', () => {
-  it('given the page, when rendered, then identifies the simulated mode', () => {
+  it('given the page, when rendered, then warns that the exposure limit is not evaluated yet', () => {
     render(<App />)
 
-    expect(screen.getByRole('note')).toHaveTextContent('Modo simulado.')
+    const notice = screen.getByRole('note')
+    expect(notice).toHaveTextContent('Processamento provisório.')
+    expect(notice).toHaveTextContent('o limite de exposição ainda não é avaliado')
   })
 
   it('given a valid order, when submitted, then shows sending and then the accepted result', async () => {
