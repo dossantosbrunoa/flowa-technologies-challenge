@@ -32,7 +32,7 @@ public sealed class FixInitiatorHostedService(
 
     public Task StopAsync(CancellationToken cancellationToken)
     {
-        if (_initiator is { IsStopped: false })
+        if (_initiator != null && !_initiator.IsStopped)
         {
             _initiator.Stop();
             logger.LogInformation("FIX initiator stopped");

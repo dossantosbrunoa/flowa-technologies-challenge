@@ -1,15 +1,17 @@
+using OrderAccumulator.Application.Results;
 using OrderAccumulator.Application.Services;
 using OrderAccumulator.Infrastructure.Fix.Mappers;
 using QuickFix;
 using QuickFix.Fields;
 using QuickFix.FIX44;
 using Message = QuickFix.Message;
+using Order = OrderAccumulator.Domain.Orders.Order;
 
 namespace OrderAccumulator.Infrastructure.Fix.Handlers;
 
 /// <summary>Processes each NewOrderSingle received and answers it with an ExecutionReport.</summary>
 public sealed class NewOrderSingleHandler(
-    IOrderProcessingService orderProcessingService,
+    IServiceScopeFactory scopeFactory,
     ILogger<NewOrderSingleHandler> logger)
 {
     /// <summary>
@@ -18,57 +20,84 @@ public sealed class NewOrderSingleHandler(
     /// </summary>
     public void Handle(NewOrderSingle order, SessionID sessionId)
     {
+        // Logs identify the order by its ClOrdID, the only identifier both applications know from the start.
         var orderId = order.ClOrdID.Value;
         Message reply;
         try
         {
-            reply = Answer(order, orderId);
+            if (NewOrderSingleMapper.TryMapClOrdId(order, out var clOrdId))
+            {
+                reply = Answer(order, clOrdId);
+            }
+            else
+            {
+                logger.LogWarning("Order {OrderId}: refused, the ClOrdID is not a valid GUID", orderId);
+                reply = CreateRefusal(order, orderId, "ClOrdID must be a non-empty GUID.");
+            }
         }
         catch (Exception exception) when (exception is not FieldNotFoundException)
         {
             // QuickFIX/n only logs unexpected exceptions and does not advance the expected sequence
             // number, which would stall the session. This is a failure, not a business rejection.
             logger.LogError(exception, "Order {OrderId}: processing failed", orderId);
-            reply = CreateProcessingFailure(order, orderId);
+            reply = CreateRefusal(order, orderId, "The order could not be processed.");
         }
 
         Send(reply, sessionId, orderId);
     }
 
-    private ExecutionReport Answer(NewOrderSingle message, string orderId)
+    private Message Answer(NewOrderSingle message, Guid clOrdId)
     {
-        var (order, unsupported) = NewOrderSingleMapper.Map(message);
+        var (order, unsupported) = NewOrderSingleMapper.Map(message, clOrdId);
         ExecutionReport report;
         if (order is null)
         {
             logger.LogWarning(
-                "Order {OrderId}: NewOrderSingle received but not supported: {Reason}", orderId, unsupported!.Text);
-            report = ExecutionReportMapper.MapRejected(message, unsupported.OrdRejReason, unsupported.Text);
+                "Order {OrderId}: NewOrderSingle received but not supported: {Reason}", clOrdId, unsupported!.Text);
+            report = ExecutionReportMapper.MapUnsupported(message, unsupported);
         }
         else
         {
             logger.LogInformation(
                 "Order {OrderId}: NewOrderSingle received ({Side} {Quantity} {Symbol} at {Price})",
-                orderId, order.Side, order.Quantity, order.Symbol, order.Price);
-            var result = orderProcessingService.Process(order);
-            report = result.IsAccepted
-                ? ExecutionReportMapper.MapAccepted(message)
-                : ExecutionReportMapper.MapRejected(message, OrdRejReason.OTHER, result.RejectionReason!);
+                clOrdId, order.Side, order.Quantity, order.Symbol, order.Price);
+            var result = Process(order);
+            if (result.OrderId == null)
+            {
+                // Not an ExecutionReport: it would state a decision on the order that owns the ClOrdID.
+                return CreateRefusal(message, clOrdId.ToString(), "ClOrdID already used by an order with other terms.");
+            }
+
+            var orderId = result.OrderId.Value;
+            report = result.RejectionReason != null
+                ? ExecutionReportMapper.MapRejected(message, orderId, result.RejectionReason.Value)
+                : ExecutionReportMapper.MapAccepted(message, orderId);
         }
 
         logger.LogInformation(
             "Order {OrderId}: sending ExecutionReport {ExecType} (OrderID {FixOrderId}, ExecID {ExecId})",
-            orderId, report.ExecType.Value == ExecType.NEW ? "New" : "Rejected",
+            clOrdId, report.ExecType.Value == ExecType.NEW ? "New" : "Rejected",
             report.OrderID.Value, report.ExecID.Value);
         return report;
     }
 
-    private static BusinessMessageReject CreateProcessingFailure(NewOrderSingle order, string orderId) =>
+    /// <summary>
+    /// Each order has its own scope, hence its own database context. It ends before the answer is sent,
+    /// so no transaction is open while communicating.
+    /// </summary>
+    private OrderProcessingResult Process(Order order)
+    {
+        using var scope = scopeFactory.CreateScope();
+        return scope.ServiceProvider.GetRequiredService<IOrderProcessingService>().Process(order);
+    }
+
+    /// <summary>A technical refusal: it states no business decision on the order.</summary>
+    private static BusinessMessageReject CreateRefusal(NewOrderSingle order, string orderId, string text) =>
         new(new RefMsgType(MsgType.NEWORDERSINGLE), new BusinessRejectReason(BusinessRejectReason.OTHER))
         {
             RefSeqNum = new RefSeqNum(order.Header.GetULong(Tags.MsgSeqNum)),
             BusinessRejectRefID = new BusinessRejectRefID(orderId),
-            Text = new Text("The order could not be processed."),
+            Text = new Text(text),
         };
 
     private void Send(Message reply, SessionID sessionId, string orderId)

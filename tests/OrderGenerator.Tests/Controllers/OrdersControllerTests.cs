@@ -99,10 +99,13 @@ public class OrdersControllerTests(OrderGeneratorFactory factory)
         Assert.Equal(OrderSide.Sell, submitted.Side);
     }
 
-    [Fact]
-    public async Task GivenGatewayRejectsOrder_WhenPosting_ThenReturns200WithRejectedStatusAndOrderId()
+    [Theory]
+    [InlineData(OrderRejectionReason.ExposureLimitExceeded, "Financial exposure limit exceeded.")]
+    [InlineData(OrderRejectionReason.Other, "Order rejected by the order processor.")]
+    public async Task GivenGatewayRejectsOrder_WhenPosting_ThenReturns200WithRejectedStatusOrderIdAndReason(
+        OrderRejectionReason reason, string expectedMessage)
     {
-        var gateway = new FakeOrderSubmissionGateway(OrderSubmissionOutcome.Rejected);
+        var gateway = new FakeOrderSubmissionGateway(OrderSubmissionOutcome.Rejected, reason);
         using var client = OrdersApi.CreateClient(factory, gateway);
 
         using var response = await OrdersApi.PostJsonAsync(client, OrdersApi.ValidBody);
@@ -111,7 +114,7 @@ public class OrdersControllerTests(OrderGeneratorFactory factory)
         var body = await ReadJsonAsync(response);
         Assert.Equal(Assert.Single(gateway.Received).Id, body.GetProperty("orderId").GetGuid());
         Assert.Equal("Rejected", body.GetProperty("status").GetString());
-        Assert.Equal("Order rejected by the order processor.", body.GetProperty("message").GetString());
+        Assert.Equal(expectedMessage, body.GetProperty("message").GetString());
     }
 
     [Fact]

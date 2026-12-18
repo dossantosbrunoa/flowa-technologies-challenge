@@ -13,12 +13,17 @@ internal static class FixMessages
 
     /// <summary>An ExecutionReport for an order of 100 PETR4; by default, an acceptance.</summary>
     public static ExecutionReport Report(
-        string clOrdId, char execType = ExecType.NEW, char ordStatus = OrdStatus.NEW) =>
-        new(new OrderID("O-1"), new ExecID("E-1"), new ExecType(execType), new OrdStatus(ordStatus),
+        string clOrdId, char execType = ExecType.NEW, char ordStatus = OrdStatus.NEW, int? ordRejReason = null)
+    {
+        var report = new ExecutionReport(new OrderID("O-1"), new ExecID("E-1"), new ExecType(execType), new OrdStatus(ordStatus),
             new Symbol("PETR4"), new Side(Side.BUY), new LeavesQty(100m), new CumQty(0m), new AvgPx(0m))
         {
             ClOrdID = new ClOrdID(clOrdId),
         };
+        if (ordRejReason != null)
+            report.OrdRejReason = new OrdRejReason(ordRejReason.Value);
+        return report;
+    }
 
     /// <summary>A technical refusal of an order, as sent by the OrderAccumulator or by QuickFIX/n.</summary>
     public static BusinessMessageReject Refusal(string? orderId)

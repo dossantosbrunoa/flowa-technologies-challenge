@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using OrderGenerator.Application.Results;
 using QuickFix.FIX44;
 using QuickFix.Fields;
@@ -11,12 +12,11 @@ public static class ExecutionReportMapper
     /// Returns false when the report does not identify an order or does not state, in both ExecType
     /// and OrdStatus, that it was accepted (New) or rejected. Such a report proves neither result.
     /// </summary>
-    public static bool TryMap(ExecutionReport report, out Guid orderId, out OrderSubmissionOutcome outcome)
+    public static bool TryMap(ExecutionReport report, [NotNullWhen(true)] out OrderSubmissionResult? result)
     {
-        orderId = Guid.Empty;
-        outcome = OrderSubmissionOutcome.Unknown;
+        result = null;
 
-        if (!report.IsSetClOrdID() || !Guid.TryParseExact(report.ClOrdID.Value, "D", out orderId)
+        if (!report.IsSetClOrdID() || !Guid.TryParseExact(report.ClOrdID.Value, "D", out var orderId)
             || !report.IsSetExecType() || !report.IsSetOrdStatus())
         {
             return false;
@@ -25,13 +25,19 @@ public static class ExecutionReportMapper
         switch (report.ExecType.Value, report.OrdStatus.Value)
         {
             case (ExecType.NEW, OrdStatus.NEW):
-                outcome = OrderSubmissionOutcome.Accepted;
+                result = new OrderSubmissionResult(orderId, OrderSubmissionOutcome.Accepted);
                 return true;
             case (ExecType.REJECTED, OrdStatus.REJECTED):
-                outcome = OrderSubmissionOutcome.Rejected;
+                result = new OrderSubmissionResult(orderId, OrderSubmissionOutcome.Rejected, MapReason(report));
                 return true;
             default:
                 return false;
         }
     }
+
+    // The Text field is not used: the API must not expose the content of FIX messages.
+    private static OrderRejectionReason MapReason(ExecutionReport report) =>
+        report.IsSetOrdRejReason() && report.OrdRejReason.Value == OrdRejReason.ORDER_EXCEEDS_LIMIT
+            ? OrderRejectionReason.ExposureLimitExceeded
+            : OrderRejectionReason.Other;
 }

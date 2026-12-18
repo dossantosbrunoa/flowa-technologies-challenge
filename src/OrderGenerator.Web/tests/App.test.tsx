@@ -22,12 +22,25 @@ afterEach(() => {
 })
 
 describe('App', () => {
-  it('given the page, when rendered, then warns that the exposure limit is not evaluated yet', () => {
+  it('given the page, when rendered, then shows no provisional processing notice', () => {
     render(<App />)
 
-    const notice = screen.getByRole('note')
-    expect(notice).toHaveTextContent('Processamento provisório.')
-    expect(notice).toHaveTextContent('o limite de exposição ainda não é avaliado')
+    expect(screen.queryByRole('note')).not.toBeInTheDocument()
+    expect(screen.queryByText(/provisório/i)).not.toBeInTheDocument()
+  })
+
+  it('given the limit is exceeded, when submitted, then shows the rejection and its reason', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () =>
+      jsonResponse(200, { orderId: ORDER_ID, status: 'Rejected', message: 'Financial exposure limit exceeded.' })))
+    const user = userEvent.setup()
+    render(<App />)
+    await fillValidOrder(user)
+
+    await user.click(screen.getByRole('button', { name: 'Enviar ordem' }))
+
+    expect(await screen.findByText('Rejeitada')).toBeInTheDocument()
+    expect(screen.getByText('Financial exposure limit exceeded.')).toBeInTheDocument()
+    expect(screen.getByText(ORDER_ID)).toBeInTheDocument()
   })
 
   it('given a valid order, when submitted, then shows sending and then the accepted result', async () => {

@@ -9,17 +9,22 @@ public class ExecutionReportMapperTests
     private static readonly Guid OrderId = Guid.NewGuid();
 
     [Theory]
-    [InlineData(ExecType.NEW, OrdStatus.NEW, OrderSubmissionOutcome.Accepted)]
-    [InlineData(ExecType.REJECTED, OrdStatus.REJECTED, OrderSubmissionOutcome.Rejected)]
-    public void GivenConsistentReport_WhenMapping_ThenReturnsOrderIdAndOutcome(
-        char execType, char ordStatus, OrderSubmissionOutcome expected)
+    [InlineData(ExecType.NEW, OrdStatus.NEW, null, OrderSubmissionOutcome.Accepted, null)]
+    [InlineData(ExecType.REJECTED, OrdStatus.REJECTED, OrdRejReason.ORDER_EXCEEDS_LIMIT,
+        OrderSubmissionOutcome.Rejected, OrderRejectionReason.ExposureLimitExceeded)]
+    [InlineData(ExecType.REJECTED, OrdStatus.REJECTED, OrdRejReason.UNKNOWN_SYMBOL,
+        OrderSubmissionOutcome.Rejected, OrderRejectionReason.Other)]
+    [InlineData(ExecType.REJECTED, OrdStatus.REJECTED, null,
+        OrderSubmissionOutcome.Rejected, OrderRejectionReason.Other)]
+    public void GivenConsistentReport_WhenMapping_ThenReturnsOrderIdOutcomeAndReason(
+        char execType, char ordStatus, int? ordRejReason,
+        OrderSubmissionOutcome expectedOutcome, OrderRejectionReason? expectedReason)
     {
         var mapped = ExecutionReportMapper.TryMap(
-            FixMessages.Report(OrderId.ToString(), execType, ordStatus), out var orderId, out var outcome);
+            FixMessages.Report(OrderId.ToString(), execType, ordStatus, ordRejReason), out var result);
 
         Assert.True(mapped);
-        Assert.Equal(OrderId, orderId);
-        Assert.Equal(expected, outcome);
+        Assert.Equal(new OrderSubmissionResult(OrderId, expectedOutcome, expectedReason), result);
     }
 
     [Theory]
@@ -30,10 +35,10 @@ public class ExecutionReportMapperTests
     public void GivenOtherState_WhenMapping_ThenNoResultIsAssumed(char execType, char ordStatus)
     {
         var mapped = ExecutionReportMapper.TryMap(
-            FixMessages.Report(OrderId.ToString(), execType, ordStatus), out _, out var outcome);
+            FixMessages.Report(OrderId.ToString(), execType, ordStatus), out var result);
 
         Assert.False(mapped);
-        Assert.Equal(OrderSubmissionOutcome.Unknown, outcome);
+        Assert.Null(result);
     }
 
     [Fact]
@@ -42,7 +47,7 @@ public class ExecutionReportMapperTests
         var withoutId = FixMessages.Report(OrderId.ToString());
         withoutId.RemoveField(Tags.ClOrdID);
 
-        Assert.False(ExecutionReportMapper.TryMap(withoutId, out _, out _));
-        Assert.False(ExecutionReportMapper.TryMap(FixMessages.Report("ORDER-1"), out _, out _));
+        Assert.False(ExecutionReportMapper.TryMap(withoutId, out _));
+        Assert.False(ExecutionReportMapper.TryMap(FixMessages.Report("ORDER-1"), out _));
     }
 }

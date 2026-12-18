@@ -23,7 +23,7 @@ public sealed class OrderSubmissionGateway(
 {
     private readonly ConcurrentDictionary<Guid, PendingOrder> _pending = new();
 
-    public async Task<OrderSubmissionOutcome> SubmitAsync(Order order, CancellationToken cancellationToken)
+    public async Task<OrderSubmissionResult> SubmitAsync(Order order, CancellationToken cancellationToken)
     {
         var settings = options.Value;
         var sessionId = FixSessionSettingsFactory.CreateSessionId(settings);
@@ -35,10 +35,11 @@ public sealed class OrderSubmissionGateway(
         try
         {
             // QuickFIX/n would also send between connecting and logging on, and the order would be lost.
-            if (Session.LookupSession(sessionId) is not { IsLoggedOn: true })
+            var session = Session.LookupSession(sessionId);
+            if (session == null || !session.IsLoggedOn)
             {
                 logger.LogWarning("Order {OrderId}: not sent, the FIX session is not logged on", order.Id);
-                return OrderSubmissionOutcome.Unavailable;
+                return new OrderSubmissionResult(order.Id, OrderSubmissionOutcome.Unavailable);
             }
 
             logger.LogInformation("Order {OrderId}: sending NewOrderSingle", order.Id);
@@ -46,7 +47,7 @@ public sealed class OrderSubmissionGateway(
             {
                 // The connection failed while sending: nothing proves the order was not delivered.
                 logger.LogWarning("Order {OrderId}: sending failed, result unknown", order.Id);
-                return OrderSubmissionOutcome.Unknown;
+                return Unknown(order.Id);
             }
 
             return await pending.Answer.Task.WaitAsync(
@@ -57,12 +58,12 @@ public sealed class OrderSubmissionGateway(
             logger.LogWarning(
                 "Order {OrderId}: no ExecutionReport within {TimeoutSeconds} s, result unknown",
                 order.Id, settings.OrderResponseTimeoutSeconds);
-            return OrderSubmissionOutcome.Unknown;
+            return Unknown(order.Id);
         }
         catch (OperationCanceledException)
         {
             logger.LogWarning("Order {OrderId}: the caller stopped waiting, result unknown", order.Id);
-            return OrderSubmissionOutcome.Unknown;
+            return Unknown(order.Id);
         }
         finally
         {
@@ -73,7 +74,7 @@ public sealed class OrderSubmissionGateway(
     /// <summary>Delivers a received ExecutionReport to the order waiting for it.</summary>
     internal void HandleExecutionReport(ExecutionReport report)
     {
-        if (!ExecutionReportMapper.TryMap(report, out var orderId, out var outcome))
+        if (!ExecutionReportMapper.TryMap(report, out var result))
         {
             logger.LogWarning(
                 "Order {OrderId}: ExecutionReport ignored, it states neither acceptance nor rejection " +
@@ -82,20 +83,20 @@ public sealed class OrderSubmissionGateway(
             return;
         }
 
-        if (!_pending.TryGetValue(orderId, out var pending))
+        if (!_pending.TryGetValue(result.OrderId, out var pending))
         {
             logger.LogWarning(
                 "Order {OrderId}: ExecutionReport {Outcome} ignored, no order is waiting for it (late or unknown)",
-                orderId, outcome);
+                result.OrderId, result.Outcome);
             return;
         }
 
         logger.LogInformation(
             "Order {OrderId}: ExecutionReport {Outcome} received after {ElapsedMilliseconds} ms " +
             "(OrderID {FixOrderId}, ExecID {ExecId}, text {Text})",
-            orderId, outcome, (long)Stopwatch.GetElapsedTime(pending.StartedAt).TotalMilliseconds,
+            result.OrderId, result.Outcome, (long)Stopwatch.GetElapsedTime(pending.StartedAt).TotalMilliseconds,
             Read(report, Tags.OrderID), Read(report, Tags.ExecID), Read(report, Tags.Text));
-        pending.Answer.TrySetResult(outcome);
+        pending.Answer.TrySetResult(result);
     }
 
     /// <summary>
@@ -108,7 +109,7 @@ public sealed class OrderSubmissionGateway(
         if (reject.IsSetBusinessRejectRefID()
             && Guid.TryParseExact(reject.BusinessRejectRefID.Value, "D", out var orderId)
             && _pending.TryGetValue(orderId, out var pending)
-            && pending.Answer.TrySetResult(OrderSubmissionOutcome.Unknown))
+            && pending.Answer.TrySetResult(Unknown(orderId)))
         {
             logger.LogWarning("Order {OrderId}: refused for a technical reason, result unknown", orderId);
         }
@@ -122,10 +123,12 @@ public sealed class OrderSubmissionGateway(
     {
         foreach (var (orderId, pending) in _pending)
         {
-            if (pending.Answer.TrySetResult(OrderSubmissionOutcome.Unknown))
+            if (pending.Answer.TrySetResult(Unknown(orderId)))
                 logger.LogWarning("Order {OrderId}: FIX session lost before the answer, result unknown", orderId);
         }
     }
+
+    private static OrderSubmissionResult Unknown(Guid orderId) => new(orderId, OrderSubmissionOutcome.Unknown);
 
     private static string Read(ExecutionReport report, int tag) =>
         report.IsSetField(tag) ? report.GetString(tag) : "(none)";
@@ -135,7 +138,7 @@ public sealed class OrderSubmissionGateway(
         public long StartedAt { get; } = Stopwatch.GetTimestamp();
 
         // Continuations must not run on the QuickFIX/n session thread.
-        public TaskCompletionSource<OrderSubmissionOutcome> Answer { get; } =
+        public TaskCompletionSource<OrderSubmissionResult> Answer { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 }

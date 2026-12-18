@@ -14,7 +14,7 @@ public sealed class OrdersController(IOrderSubmissionService submissionService) 
 
     [HttpPost]
     [EndpointSummary("Submit a new order")]
-    [EndpointDescription("Validates a new order, sends it to the OrderAccumulator and waits for its answer. The financial exposure limit is not evaluated yet.")]
+    [EndpointDescription("Validates a new order, sends it to the OrderAccumulator and waits for its answer. An order that would exceed the financial exposure limit of its symbol is rejected.")]
     [ProducesResponseType<CreateOrderResponse>(StatusCodes.Status200OK, "application/json",
         Description = "The order was answered: status is Accepted or Rejected.")]
     [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest, ProblemJson,
@@ -39,7 +39,7 @@ public sealed class OrdersController(IOrderSubmissionService submissionService) 
                 result.OrderId, OrderStatus.Accepted, "Order accepted successfully.")),
 
             OrderSubmissionOutcome.Rejected => Ok(new CreateOrderResponse(
-                result.OrderId, OrderStatus.Rejected, "Order rejected by the order processor.")),
+                result.OrderId, OrderStatus.Rejected, DescribeRejection(result.RejectionReason))),
 
             OrderSubmissionOutcome.Unavailable => ProblemResult(
                 StatusCodes.Status503ServiceUnavailable,
@@ -56,14 +56,19 @@ public sealed class OrdersController(IOrderSubmissionService submissionService) 
         };
     }
 
+    private static string DescribeRejection(OrderRejectionReason? reason) =>
+        reason == OrderRejectionReason.ExposureLimitExceeded
+            ? "Financial exposure limit exceeded."
+            : "Order rejected by the order processor.";
+
     private ObjectResult ProblemResult(int statusCode, string title, string detail, Guid? orderId = null)
     {
         var problem = ProblemDetailsFactory.CreateProblemDetails(
             HttpContext, statusCode: statusCode, title: title, detail: detail);
 
-        if (orderId is { } id)
+        if (orderId != null)
         {
-            problem.Extensions["orderId"] = id;
+            problem.Extensions["orderId"] = orderId.Value;
         }
 
         return new ObjectResult(problem)

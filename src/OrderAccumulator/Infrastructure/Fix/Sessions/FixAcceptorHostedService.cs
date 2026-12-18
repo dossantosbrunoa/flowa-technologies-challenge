@@ -31,7 +31,7 @@ public sealed class FixAcceptorHostedService(
 
     public Task StopAsync(CancellationToken cancellationToken)
     {
-        if (_acceptor is { IsStarted: true })
+        if (_acceptor != null && _acceptor.IsStarted)
         {
             _acceptor.Stop();
             logger.LogInformation("FIX acceptor stopped");

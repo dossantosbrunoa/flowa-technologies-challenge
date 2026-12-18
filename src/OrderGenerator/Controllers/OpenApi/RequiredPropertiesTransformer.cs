@@ -15,7 +15,9 @@ internal sealed class RequiredPropertiesTransformer : IOpenApiDocumentTransforme
     {
         foreach (var schema in document.Components?.Schemas?.Values.OfType<OpenApiSchema>() ?? [])
         {
-            if (schema.Required is not { Count: > 0 } required || schema.Properties is not { } properties)
+            var required = schema.Required;
+            var properties = schema.Properties;
+            if (required == null || required.Count == 0 || properties == null)
             {
                 continue;
             }
@@ -34,14 +36,14 @@ internal sealed class RequiredPropertiesTransformer : IOpenApiDocumentTransforme
 
     private static IOpenApiSchema WithoutNull(OpenApiSchema schema)
     {
-        if (schema.Type is { } type)
+        if (schema.Type != null)
         {
-            schema.Type = type & ~JsonSchemaType.Null;
+            schema.Type = schema.Type.Value & ~JsonSchemaType.Null;
         }
 
-        if (schema.OneOf is { Count: > 0 } alternatives)
+        if (schema.OneOf != null && schema.OneOf.Count > 0)
         {
-            var remaining = alternatives.Where(alternative => alternative.Type != JsonSchemaType.Null).ToList();
+            var remaining = schema.OneOf.Where(alternative => alternative.Type != JsonSchemaType.Null).ToList();
             // A lone reference ({"oneOf":[null, $ref]} for a nullable enum) becomes the reference itself.
             if (remaining.Count == 1 && remaining[0] is OpenApiSchemaReference reference)
             {

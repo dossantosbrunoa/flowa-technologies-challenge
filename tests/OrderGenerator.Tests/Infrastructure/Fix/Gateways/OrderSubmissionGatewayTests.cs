@@ -50,17 +50,29 @@ public class OrderSubmissionGatewayTests : IDisposable
         await LogOnAsync();
         var order = NewOrder();
 
-        var outcome = await _gateway.SubmitAsync(order, CancellationToken.None);
+        var outcome = await SubmitAsync(order, CancellationToken.None);
 
         Assert.Equal(expected, outcome);
         Assert.Equal(order.Id.ToString(), Assert.Single(_acceptor.OrdersReceived).ClOrdID.Value);
     }
 
     [Fact]
+    public async Task GivenCounterpartyRejectsForTheLimit_WhenSubmitting_ThenReturnsTheReason()
+    {
+        _acceptor.OnOrder = received => _acceptor.Send(FixMessages.Report(
+            received.ClOrdID.Value, ExecType.REJECTED, OrdStatus.REJECTED, OrdRejReason.ORDER_EXCEEDS_LIMIT));
+        await LogOnAsync();
+
+        var result = await _gateway.SubmitAsync(NewOrder(), CancellationToken.None);
+
+        Assert.Equal(OrderRejectionReason.ExposureLimitExceeded, result.RejectionReason);
+    }
+
+    [Fact]
     public async Task GivenSessionNotLoggedOn_WhenSubmitting_ThenReturnsUnavailable()
     {
         Assert.Equal(
-            OrderSubmissionOutcome.Unavailable, await _gateway.SubmitAsync(NewOrder(), CancellationToken.None));
+            OrderSubmissionOutcome.Unavailable, await SubmitAsync(NewOrder(), CancellationToken.None));
     }
 
     [Fact]
@@ -70,7 +82,7 @@ public class OrderSubmissionGatewayTests : IDisposable
         await LogOnAsync();
         var late = NewOrder();
 
-        Assert.Equal(OrderSubmissionOutcome.Unknown, await _gateway.SubmitAsync(late, CancellationToken.None));
+        Assert.Equal(OrderSubmissionOutcome.Unknown, await SubmitAsync(late, CancellationToken.None));
         Assert.Single(_acceptor.OrdersReceived);
 
         // The late answer must neither break the session nor be taken as the next order's answer.
@@ -79,7 +91,7 @@ public class OrderSubmissionGatewayTests : IDisposable
             _acceptor.Send(FixMessages.Report(late.Id.ToString()));
             _acceptor.Send(FixMessages.Report(received.ClOrdID.Value, ExecType.REJECTED, OrdStatus.REJECTED));
         };
-        Assert.Equal(OrderSubmissionOutcome.Rejected, await _gateway.SubmitAsync(NewOrder(), CancellationToken.None));
+        Assert.Equal(OrderSubmissionOutcome.Rejected, await SubmitAsync(NewOrder(), CancellationToken.None));
         Assert.True(IsLoggedOn(_options));
     }
 
@@ -89,7 +101,7 @@ public class OrderSubmissionGatewayTests : IDisposable
         _acceptor.OnOrder = received => _acceptor.Send(FixMessages.Refusal(received.ClOrdID.Value));
         await LogOnAsync();
 
-        var submission = _gateway.SubmitAsync(NewOrder(), CancellationToken.None);
+        var submission = SubmitAsync(NewOrder(), CancellationToken.None);
 
         Assert.Equal(OrderSubmissionOutcome.Unknown, await submission.WaitAsync(TimeSpan.FromSeconds(10)));
         await AssertNextOrderIsAcceptedAsync();
@@ -107,7 +119,7 @@ public class OrderSubmissionGatewayTests : IDisposable
         await LogOnAsync();
 
         Assert.Equal(
-            OrderSubmissionOutcome.Unknown, await _gateway.SubmitAsync(NewOrder(), CancellationToken.None));
+            OrderSubmissionOutcome.Unknown, await SubmitAsync(NewOrder(), CancellationToken.None));
         await AssertNextOrderIsAcceptedAsync();
     }
 
@@ -115,7 +127,7 @@ public class OrderSubmissionGatewayTests : IDisposable
     public async Task GivenOrderWaiting_WhenSessionDrops_ThenReturnsUnknownBeforeTheTimeout()
     {
         await LogOnAsync();
-        var submission = _gateway.SubmitAsync(NewOrder(), CancellationToken.None);
+        var submission = SubmitAsync(NewOrder(), CancellationToken.None);
         Assert.True(await WaitUntilAsync(() => !_acceptor.OrdersReceived.IsEmpty));
 
         _acceptor.Stop();
@@ -128,7 +140,7 @@ public class OrderSubmissionGatewayTests : IDisposable
     {
         await LogOnAsync();
         using var cancellation = new CancellationTokenSource();
-        var submission = _gateway.SubmitAsync(NewOrder(), cancellation.Token);
+        var submission = SubmitAsync(NewOrder(), cancellation.Token);
         Assert.True(await WaitUntilAsync(() => !_acceptor.OrdersReceived.IsEmpty));
 
         cancellation.Cancel();
@@ -141,7 +153,7 @@ public class OrderSubmissionGatewayTests : IDisposable
     {
         await LogOnAsync();
         var orders = Enumerable.Range(0, 10).Select(_ => NewOrder()).ToArray();
-        var submissions = orders.Select(order => _gateway.SubmitAsync(order, CancellationToken.None)).ToArray();
+        var submissions = orders.Select(order => SubmitAsync(order, CancellationToken.None)).ToArray();
         Assert.True(await WaitUntilAsync(() => _acceptor.OrdersReceived.Count == orders.Length));
 
         for (var i = orders.Length - 1; i >= 0; i--)
@@ -156,6 +168,13 @@ public class OrderSubmissionGatewayTests : IDisposable
             orders.Select((_, i) => i % 2 == 0 ? OrderSubmissionOutcome.Accepted : OrderSubmissionOutcome.Rejected), outcomes);
     }
 
+    private async Task<OrderSubmissionOutcome> SubmitAsync(Order order, CancellationToken cancellationToken)
+    {
+        var result = await _gateway.SubmitAsync(order, cancellationToken);
+        Assert.Equal(order.Id, result.OrderId);
+        return result.Outcome;
+    }
+
     private static Order NewOrder() => new(Guid.NewGuid(), Symbol.PETR4, OrderSide.Buy, 100, 35.50m);
 
     /// <summary>Checks that the session still works and that the refusal was not answered.</summary>
@@ -165,7 +184,7 @@ public class OrderSubmissionGatewayTests : IDisposable
         _acceptor.OnOrder = received => _acceptor.Send(FixMessages.Report(received.ClOrdID.Value));
 
         Assert.Equal(
-            OrderSubmissionOutcome.Accepted, await _gateway.SubmitAsync(NewOrder(), CancellationToken.None));
+            OrderSubmissionOutcome.Accepted, await SubmitAsync(NewOrder(), CancellationToken.None));
         Assert.Equal(0, _acceptor.OtherMessagesReceived);
     }
 

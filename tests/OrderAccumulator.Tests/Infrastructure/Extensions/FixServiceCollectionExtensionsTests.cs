@@ -53,7 +53,7 @@ public class FixServiceCollectionExtensionsTests
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddOrderProcessing(configuration);
+        services.AddOrderProcessing();
         services.AddFixAcceptor(configuration);
         return services.BuildServiceProvider();
     }
