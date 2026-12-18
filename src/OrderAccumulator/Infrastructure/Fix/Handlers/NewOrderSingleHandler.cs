@@ -62,16 +62,22 @@ public sealed class NewOrderSingleHandler(
                 "Order {OrderId}: NewOrderSingle received ({Side} {Quantity} {Symbol} at {Price})",
                 clOrdId, order.Side, order.Quantity, order.Symbol, order.Price);
             var result = Process(order);
-            if (result.OrderId == null)
+            switch (result.Outcome)
             {
-                // Not an ExecutionReport: it would state a decision on the order that owns the ClOrdID.
-                return CreateRefusal(message, clOrdId.ToString(), "ClOrdID already used by an order with other terms.");
+                case OrderProcessingOutcome.Accepted:
+                    report = ExecutionReportMapper.MapAccepted(message, result.OrderId!.Value);
+                    break;
+                case OrderProcessingOutcome.Rejected:
+                    report = ExecutionReportMapper.MapRejected(
+                        message, result.OrderId!.Value, result.RejectionReason!.Value);
+                    break;
+                case OrderProcessingOutcome.IdentityConflict:
+                    // Not an ExecutionReport: it would state a decision on the order that owns the ClOrdID.
+                    return CreateRefusal(
+                        message, clOrdId.ToString(), "ClOrdID already used by an order with other terms.");
+                default:
+                    throw new InvalidOperationException($"Unsupported processing outcome: {result.Outcome}.");
             }
-
-            var orderId = result.OrderId.Value;
-            report = result.RejectionReason != null
-                ? ExecutionReportMapper.MapRejected(message, orderId, result.RejectionReason.Value)
-                : ExecutionReportMapper.MapAccepted(message, orderId);
         }
 
         logger.LogInformation(

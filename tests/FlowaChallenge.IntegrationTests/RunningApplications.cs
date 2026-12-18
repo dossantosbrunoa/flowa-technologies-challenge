@@ -9,7 +9,6 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using OrderAccumulator.Application.Extensions;
 using OrderAccumulator.Application.Results;
 using OrderAccumulator.Application.Services;
 using OrderAccumulator.Domain.Orders;
@@ -111,9 +110,7 @@ internal sealed class RunningApplications : IAsyncDisposable
         });
         builder.Logging.AddProvider(AccumulatorLogs);
         builder.Services
-            .AddOrderProcessing()
-            .AddPersistence(builder.Configuration)
-            .AddFixAcceptor(builder.Configuration)
+            .AddOrderAccumulator(builder.Configuration)
             .AddScoped<IOrderProcessingService>(provider => new ObservedOrderProcessingService(
                 this, ActivatorUtilities.CreateInstance<OrderProcessingService>(provider)));
 

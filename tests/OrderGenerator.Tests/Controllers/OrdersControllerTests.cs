@@ -44,6 +44,7 @@ public class OrdersControllerTests(OrderGeneratorFactory factory)
         Assert.Equal(submitted.Id, body.GetProperty("orderId").GetGuid());
         Assert.Equal("Accepted", body.GetProperty("status").GetString());
         Assert.Equal("Order accepted successfully.", body.GetProperty("message").GetString());
+        Assert.False(body.TryGetProperty("rejectionReason", out _));
     }
 
     [Theory]
@@ -115,6 +116,7 @@ public class OrdersControllerTests(OrderGeneratorFactory factory)
         Assert.Equal(Assert.Single(gateway.Received).Id, body.GetProperty("orderId").GetGuid());
         Assert.Equal("Rejected", body.GetProperty("status").GetString());
         Assert.Equal(expectedMessage, body.GetProperty("message").GetString());
+        Assert.Equal(reason.ToString(), body.GetProperty("rejectionReason").GetString());
     }
 
     [Fact]
@@ -206,6 +208,8 @@ public class OrdersControllerTests(OrderGeneratorFactory factory)
     [InlineData("""{"symbol":"PETR4","side":"Buy","quantity":10,"price":0.0099999999999999999999999999999}""", "price", "Price has an invalid value.")]
     [InlineData("""{"symbol":"PETR4","side":"Buy","quantity":10,"price":999.99000000000000000000000000001}""", "price", "Price has an invalid value.")]
     [InlineData("""{"symbol":"PETR4","side":"Buy","quantity":10,"price":1e400}""", "price", "Price has an invalid value.")]
+    [InlineData("""{"symbol":"PETR4","side":"Buy","quantity":10,"price":1e-99999999999}""", "price", "Price has an invalid value.")]
+    [InlineData("""{"symbol":"PETR4","side":"Buy","quantity":10,"price":0e99999999999}""", "price", "Price has an invalid value.")]
     // Repeated property (any casing): ambiguous, rejected.
     [InlineData("""{"symbol":"PETR4","side":"Buy","quantity":100000,"quantity":1,"price":10.00}""", "quantity", "Quantity has an invalid value.")]
     [InlineData("""{"symbol":"PETR4","side":"Buy","quantity":1,"quantity":100000,"price":10.00}""", "quantity", "Quantity has an invalid value.")]

@@ -50,13 +50,15 @@ public class OpenApiDocumentTests(OrderGeneratorFactory factory)
     }
 
     [Fact]
-    public async Task GivenDevelopment_WhenGettingDocument_ThenResponseSchemaRequiresAllFields()
+    public async Task GivenDevelopment_WhenGettingDocument_ThenResponseSchemaRequiresAllFieldsExceptRejectionReason()
     {
         var response = (await GetDocumentAsync())["components"]!["schemas"]!["CreateOrderResponse"]!;
 
         Assert.Equal(["orderId", "status", "message"], Strings(response["required"]));
         Assert.Equal("uuid", response["properties"]!["orderId"]!["format"]!.GetValue<string>());
         Assert.Equal("#/components/schemas/OrderStatus", response["properties"]!["status"]!["$ref"]!.GetValue<string>());
+        Assert.Equal(
+            Enum.GetNames<OrderRejectionReason>(), Strings(response["properties"]!["rejectionReason"]!["enum"]));
     }
 
     [Theory]

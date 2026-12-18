@@ -34,23 +34,27 @@ describe('submitOrder', () => {
     expect(JSON.parse(init.body as string)).toEqual(ORDER)
   })
 
-  it('given 200 Accepted, when submitting, then returns accepted with id and message', async () => {
+  it('given 200 Accepted, when submitting, then returns accepted with its id', async () => {
     respond(200, { orderId: ORDER_ID, status: 'Accepted', message: 'Order accepted successfully.' })
 
     await expect(submitOrder(ORDER)).resolves.toEqual({
       kind: 'accepted',
       orderId: ORDER_ID,
-      message: 'Order accepted successfully.',
     })
   })
 
-  it('given 200 Rejected, when submitting, then returns rejected with id and message', async () => {
-    respond(200, { orderId: ORDER_ID, status: 'Rejected', message: 'Financial exposure limit exceeded.' })
+  it.each([
+    ['the limit reason', { rejectionReason: 'ExposureLimitExceeded' }, 'ExposureLimitExceeded'],
+    ['another reason', { rejectionReason: 'Other' }, 'Other'],
+    ['an unknown reason', { rejectionReason: 'SomethingNew' }, 'Other'],
+    ['no reason', {}, 'Other'],
+  ])('given 200 Rejected with %s, when submitting, then returns rejected with id and reason', async (_, extra, reason) => {
+    respond(200, { orderId: ORDER_ID, status: 'Rejected', message: 'x', ...extra })
 
     await expect(submitOrder(ORDER)).resolves.toEqual({
       kind: 'rejected',
       orderId: ORDER_ID,
-      message: 'Financial exposure limit exceeded.',
+      reason,
     })
   })
 

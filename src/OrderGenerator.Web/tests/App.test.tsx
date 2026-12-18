@@ -31,7 +31,12 @@ describe('App', () => {
 
   it('given the limit is exceeded, when submitted, then shows the rejection and its reason', async () => {
     vi.stubGlobal('fetch', vi.fn(async () =>
-      jsonResponse(200, { orderId: ORDER_ID, status: 'Rejected', message: 'Financial exposure limit exceeded.' })))
+      jsonResponse(200, {
+        orderId: ORDER_ID,
+        status: 'Rejected',
+        message: 'Financial exposure limit exceeded.',
+        rejectionReason: 'ExposureLimitExceeded',
+      })))
     const user = userEvent.setup()
     render(<App />)
     await fillValidOrder(user)
@@ -39,7 +44,8 @@ describe('App', () => {
     await user.click(screen.getByRole('button', { name: 'Enviar ordem' }))
 
     expect(await screen.findByText('Rejeitada')).toBeInTheDocument()
-    expect(screen.getByText('Financial exposure limit exceeded.')).toBeInTheDocument()
+    expect(screen.getByText('O limite de exposição financeira do símbolo seria ultrapassado.')).toBeInTheDocument()
+    expect(screen.queryByText(/Financial exposure/)).not.toBeInTheDocument()
     expect(screen.getByText(ORDER_ID)).toBeInTheDocument()
   })
 
@@ -58,6 +64,7 @@ describe('App', () => {
     answer(jsonResponse(200, { orderId: ORDER_ID, status: 'Accepted', message: 'Order accepted successfully.' }))
 
     expect(await screen.findByText('Aceita')).toBeInTheDocument()
+    expect(screen.queryByText(/Order accepted/)).not.toBeInTheDocument()
     expect(screen.getByText(ORDER_ID)).toBeInTheDocument()
     expect(screen.getByLabelText('Quantidade')).toHaveValue('1000')
   })

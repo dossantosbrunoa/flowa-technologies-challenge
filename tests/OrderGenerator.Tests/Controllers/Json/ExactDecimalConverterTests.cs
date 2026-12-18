@@ -32,6 +32,8 @@ public class ExactDecimalConverterTests
     [InlineData("0.00000000000000000000000000001")]
     [InlineData("79228162514264337593543950336")]
     [InlineData("1e400")]
+    [InlineData("1e-99999999999")]
+    [InlineData("0e99999999999")]
     [InlineData("\"35.50\"")]
     [InlineData("true")]
     public void GivenNumberNotExactlyRepresentableOrNotANumber_WhenReading_ThenThrows(string json)
