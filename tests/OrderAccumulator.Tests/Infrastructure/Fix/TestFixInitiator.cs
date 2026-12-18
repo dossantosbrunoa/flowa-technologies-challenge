@@ -17,7 +17,7 @@ internal sealed class TestFixInitiator : IApplication, IDisposable
     private int _logoutsReceived;
     private volatile bool _isLoggedOn;
 
-    public TestFixInitiator(int port, string senderCompId, string targetCompId)
+    public TestFixInitiator(int port, string senderCompId, string targetCompId, string storePath)
     {
         SessionId = new SessionID("FIX.4.4", senderCompId, targetCompId);
 
@@ -29,15 +29,13 @@ internal sealed class TestFixInitiator : IApplication, IDisposable
         defaults.SetLong(SessionSettings.RECONNECT_INTERVAL, 1);
         defaults.SetBool(SessionSettings.NON_STOP_SESSION, true);
         defaults.SetBool(SessionSettings.USE_DATA_DICTIONARY, false);
-        defaults.SetBool(SessionSettings.RESET_ON_LOGON, true);
-        defaults.SetBool(SessionSettings.RESET_ON_LOGOUT, true);
-        defaults.SetBool(SessionSettings.RESET_ON_DISCONNECT, true);
+        defaults.SetString(SessionSettings.FILE_STORE_PATH, storePath);
 
         var settings = new SessionSettings();
         settings.Set(defaults);
         settings.Set(SessionId, new SettingsDictionary());
 
-        _initiator = new SocketInitiator(this, new MemoryStoreFactory(), settings, NullLoggerFactory.Instance, null);
+        _initiator = new SocketInitiator(this, new FileStoreFactory(settings), settings, NullLoggerFactory.Instance, null);
     }
 
     public SessionID SessionId { get; }
@@ -45,6 +43,8 @@ internal sealed class TestFixInitiator : IApplication, IDisposable
     public bool IsLoggedOn => _isLoggedOn;
 
     public int HeartbeatsReceived => Volatile.Read(ref _heartbeatsReceived);
+
+    public ConcurrentQueue<Message> LogonsReceived { get; } = new();
 
     public int LogoutsReceived => Volatile.Read(ref _logoutsReceived);
 
@@ -74,6 +74,9 @@ internal sealed class TestFixInitiator : IApplication, IDisposable
     {
         switch (message.Header.GetString(Tags.MsgType))
         {
+            case MsgType.LOGON:
+                LogonsReceived.Enqueue(message);
+                break;
             case MsgType.HEARTBEAT:
                 Interlocked.Increment(ref _heartbeatsReceived);
                 break;

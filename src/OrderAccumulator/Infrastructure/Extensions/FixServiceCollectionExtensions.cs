@@ -15,6 +15,7 @@ public static class FixServiceCollectionExtensions
             .Validate(o => o.Port is >= 1 and <= 65535, "Fix:Port must be between 1 and 65535.")
             .Validate(o => !string.IsNullOrWhiteSpace(o.SenderCompId), "Fix:SenderCompId is required.")
             .Validate(o => !string.IsNullOrWhiteSpace(o.TargetCompId), "Fix:TargetCompId is required.")
+            .Validate(o => !string.IsNullOrWhiteSpace(o.FileStorePath), "Fix:FileStorePath is required.")
             .ValidateOnStart();
         services.AddSingleton<NewOrderSingleHandler>();
         services.AddSingleton<FixAcceptorApplication>();

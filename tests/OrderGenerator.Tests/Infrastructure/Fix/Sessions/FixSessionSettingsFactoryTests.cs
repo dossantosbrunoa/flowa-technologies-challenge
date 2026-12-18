@@ -14,6 +14,7 @@ public class FixSessionSettingsFactoryTests
         TargetCompId = "ORDER_ACCUMULATOR",
         HeartbeatIntervalSeconds = 15,
         ReconnectIntervalSeconds = 5,
+        FileStorePath = "some-directory",
     };
 
     [Fact]
@@ -42,14 +43,16 @@ public class FixSessionSettingsFactoryTests
     }
 
     [Fact]
-    public void GivenOptions_WhenCreatingSettings_ThenSequenceNumbersResetWithTheMemoryStore()
+    public void GivenOptions_WhenCreatingSettings_ThenSequenceNumbersAndMessagesArePersisted()
     {
         var session = FixSessionSettingsFactory.Create(Options).Get(
             new SessionID("FIX.4.4", "ORDER_GENERATOR", "ORDER_ACCUMULATOR"));
 
-        Assert.True(session.GetBool(SessionSettings.RESET_ON_LOGON));
-        Assert.True(session.GetBool(SessionSettings.RESET_ON_LOGOUT));
-        Assert.True(session.GetBool(SessionSettings.RESET_ON_DISCONNECT));
+        Assert.Equal("some-directory", session.GetString(SessionSettings.FILE_STORE_PATH));
+        Assert.True(session.GetBool(SessionSettings.PERSIST_MESSAGES));
+        Assert.False(session.GetBool(SessionSettings.RESET_ON_LOGON));
+        Assert.False(session.GetBool(SessionSettings.RESET_ON_LOGOUT));
+        Assert.False(session.GetBool(SessionSettings.RESET_ON_DISCONNECT));
     }
 
     [Fact]

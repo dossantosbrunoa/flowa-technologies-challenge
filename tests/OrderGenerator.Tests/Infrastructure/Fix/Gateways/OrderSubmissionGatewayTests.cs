@@ -13,6 +13,7 @@ namespace OrderGenerator.Tests.Infrastructure.Fix.Gateways;
 
 public class OrderSubmissionGatewayTests : IDisposable
 {
+    private readonly TemporaryDirectory _stores = new();
     private readonly FixSessionOptions _options = new()
     {
         Host = "127.0.0.1",
@@ -29,6 +30,7 @@ public class OrderSubmissionGatewayTests : IDisposable
 
     public OrderSubmissionGatewayTests()
     {
+        _options.FileStorePath = _stores.Combine("generator");
         var options = Options.Create(_options);
         _gateway = new OrderSubmissionGateway(options, NullLogger<OrderSubmissionGateway>.Instance);
         _service = new FixInitiatorHostedService(
@@ -36,7 +38,8 @@ public class OrderSubmissionGatewayTests : IDisposable
             new FixInitiatorApplication(_gateway, NullLogger<FixInitiatorApplication>.Instance),
             NullLoggerFactory.Instance,
             NullLogger<FixInitiatorHostedService>.Instance);
-        _acceptor = new TestFixAcceptor(_options.Port, _options.TargetCompId, _options.SenderCompId);
+        _acceptor = new TestFixAcceptor(
+            _options.Port, _options.TargetCompId, _options.SenderCompId, _stores.Combine("accumulator"));
     }
 
     [Theory]
@@ -201,5 +204,6 @@ public class OrderSubmissionGatewayTests : IDisposable
         _service.Dispose();
         _acceptor.Stop();
         _acceptor.Dispose();
+        _stores.Dispose();
     }
 }

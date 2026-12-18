@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using OrderAccumulator.Infrastructure.Fix.Sessions;
 using OrderAccumulator.Infrastructure.Options;
 using QuickFix;
+using QuickFix.Store;
 
 namespace OrderAccumulator.Tests.Infrastructure.Fix;
 
@@ -31,6 +32,16 @@ internal static class FixTestSupport
     {
         var session = Session.LookupSession(FixSessionSettingsFactory.CreateSessionId(options));
         return session != null && session.IsLoggedOn;
+    }
+
+    /// <summary>
+    /// The sequence number of the next message the application will send, read from its store while
+    /// the application is stopped.
+    /// </summary>
+    public static ulong ReadNextSenderSeqNum(FixSessionOptions options)
+    {
+        using var store = new FileStore(options.FileStorePath, FixSessionSettingsFactory.CreateSessionId(options));
+        return store.NextSenderMsgSeqNum;
     }
 
     public static int GetFreePort()

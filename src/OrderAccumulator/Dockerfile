@@ -10,5 +10,7 @@ RUN dotnet publish src/OrderAccumulator/OrderAccumulator.csproj -c Release --no-
 FROM mcr.microsoft.com/dotnet/runtime:10.0
 WORKDIR /app
 COPY --from=build /app .
+# FIX session store: a new named volume mounted here inherits this owner.
+RUN mkdir fix-store && chown $APP_UID fix-store
 USER $APP_UID
 ENTRYPOINT ["dotnet", "OrderAccumulator.dll"]

@@ -27,12 +27,14 @@ public static class FixSessionSettingsFactory
         defaults.SetBool(SessionSettings.NON_STOP_SESSION, true);
         defaults.SetBool(SessionSettings.USE_DATA_DICTIONARY, true);
         defaults.SetString(SessionSettings.DATA_DICTIONARY, DataDictionaryPath);
-        // Sequence numbers live in memory, so both sides start over on every logon. Kept for order
-        // messages on purpose (INC-004): an order or answer in transit when the session drops is lost
-        // and its result is unknown, instead of being redelivered later without idempotency.
-        defaults.SetBool(SessionSettings.RESET_ON_LOGON, true);
-        defaults.SetBool(SessionSettings.RESET_ON_LOGOUT, true);
-        defaults.SetBool(SessionSettings.RESET_ON_DISCONNECT, true);
+        // Sequence numbers and sent messages survive disconnections and restarts, so each side can ask
+        // for what it missed. Both applications must agree: if only one resets, they refuse each other.
+        // A redelivered order is not counted twice: the OrderAccumulator identifies it by its ClOrdID.
+        defaults.SetString(SessionSettings.FILE_STORE_PATH, options.FileStorePath);
+        defaults.SetBool(SessionSettings.PERSIST_MESSAGES, true);
+        defaults.SetBool(SessionSettings.RESET_ON_LOGON, false);
+        defaults.SetBool(SessionSettings.RESET_ON_LOGOUT, false);
+        defaults.SetBool(SessionSettings.RESET_ON_DISCONNECT, false);
 
         var settings = new SessionSettings();
         settings.Set(defaults);

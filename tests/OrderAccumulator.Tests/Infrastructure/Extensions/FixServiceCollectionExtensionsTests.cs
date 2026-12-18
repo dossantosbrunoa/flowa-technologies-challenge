@@ -17,6 +17,7 @@ public class FixServiceCollectionExtensionsTests
         ["Fix:Port"] = "9878",
         ["Fix:SenderCompId"] = "ORDER_ACCUMULATOR",
         ["Fix:TargetCompId"] = "ORDER_GENERATOR",
+        ["Fix:FileStorePath"] = "some-directory",
     };
 
     [Fact]
@@ -36,6 +37,7 @@ public class FixServiceCollectionExtensionsTests
     [InlineData("Fix:Port", "65536", "Fix:Port must be between 1 and 65535.")]
     [InlineData("Fix:SenderCompId", "", "Fix:SenderCompId is required.")]
     [InlineData("Fix:TargetCompId", "", "Fix:TargetCompId is required.")]
+    [InlineData("Fix:FileStorePath", "", "Fix:FileStorePath is required.")]
     public void GivenInvalidSetting_WhenValidatedOnStart_ThenValidationFailsWithKeyMessage(
         string key, string value, string expectedMessage)
     {

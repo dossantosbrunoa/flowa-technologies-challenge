@@ -116,8 +116,8 @@ public sealed class OrderSubmissionGateway(
     }
 
     /// <summary>
-    /// Releases the orders waiting for an answer: sequence numbers are reset on every logon, so an
-    /// answer lost with the session is never resent.
+    /// Releases the orders waiting for an answer: it may still be resent after the next logon, but
+    /// nobody knows when. It is then ignored, as no order is waiting for it.
     /// </summary>
     internal void HandleSessionLost()
     {

@@ -16,7 +16,7 @@ A ordem sai do formulário, é enviada ao OrderAccumulator como **NewOrderSingle
 - Documentação da API com OpenAPI e Swagger UI (somente em Development).
 - OrderAccumulator: Worker Service que aceita a sessão FIX (acceptor), avalia cada NewOrderSingle e responde com um ExecutionReport `New` ou `Rejected`. Ordens com símbolo, lado, tipo, quantidade ou preço não suportados são sempre rejeitadas.
 - Persistência: o OrderAccumulator grava em PostgreSQL as ordens avaliadas e a exposição de cada símbolo, na mesma transação. Os dados são mantidos quando as aplicações reiniciam.
-- Sessão FIX: o OrderGenerator (initiator) conecta-se ao OrderAccumulator (acceptor) via QuickFIX/n. Cada aplicação inicia sem depender da outra; o initiator tenta conectar a cada 5 s até conseguir e reconecta sozinho após quedas. Ao encerrar, cada lado envia Logout antes de desconectar.
+- Sessão FIX: o OrderGenerator (initiator) conecta-se ao OrderAccumulator (acceptor) via QuickFIX/n. Cada aplicação inicia sem depender da outra; o initiator tenta conectar a cada 5 s até conseguir e reconecta sozinho após quedas. Ao encerrar, cada lado envia Logout antes de desconectar. A sessão é guardada em disco: depois de uma queda ou reinício, as mensagens que faltaram são pedidas e reenviadas pelo próprio protocolo, e uma ordem reenviada não é contabilizada duas vezes (ver [Recuperação após falhas](#recuperação-após-falhas)).
 
 ## Tecnologias
 
@@ -74,7 +74,7 @@ npm test
 npm run build
 ```
 
-Os testes da sessão FIX sobem uma contraparte QuickFIX/n dentro do próprio projeto de teste, em portas livres e com intervalos de 1 s, e cobrem Logon, Heartbeat, reconexão, inicialização sem contraparte e Logout no encerramento; a validação da seção `Fix` também é testada nas duas aplicações. Também cobrem o mapeamento das mensagens, validadas contra o dicionário FIX 4.4, e os resultados do envio (aceita, rejeitada, sem sessão, sem resposta, queda da sessão). Os testes de integração executam as duas aplicações no mesmo processo, de `POST /api/orders` até o banco e a resposta do OrderAccumulator. Os testes com banco cobrem migrations, constraints, atomicidade, ordens concorrentes perto do limite e ordens repetidas. Os testes HTTP do OrderGenerator removem o initiator FIX, para não tentar conectar em `127.0.0.1:9878`.
+Os testes da sessão FIX sobem uma contraparte QuickFIX/n dentro do próprio projeto de teste, em portas livres e com intervalos de 1 s, e cobrem Logon, Heartbeat, reconexão, inicialização sem contraparte e Logout no encerramento; a validação da seção `Fix` também é testada nas duas aplicações. Também cobrem o mapeamento das mensagens, validadas contra o dicionário FIX 4.4, e os resultados do envio (aceita, rejeitada, sem sessão, sem resposta, queda da sessão). Os testes de integração executam as duas aplicações no mesmo processo, de `POST /api/orders` até o banco e a resposta do OrderAccumulator. Também simulam quedas antes e depois de a ordem ser gravada, perda da conexão antes da resposta e reinício de cada aplicação, e verificam o reenvio das mensagens e a exposição. Os testes com banco cobrem migrations, constraints, atomicidade, ordens concorrentes perto do limite e ordens repetidas. Os testes HTTP do OrderGenerator removem o initiator FIX, para não tentar conectar em `127.0.0.1:9878`.
 
 Os testes do frontend ficam em `src/OrderGenerator.Web/tests/` (estrutura espelhando `src/`) e cobrem as regras de validação e máscaras, o cliente da API (com `fetch` simulado) e os componentes e estados da tela. O `npm test` executa `scripts/test.mjs`, que inicia o Vitest com a letra da unidade em maiúsculo: no Windows, um terminal aberto em `c:\...` faria o Vitest carregar duas cópias do seu runner e todas as suítes falhariam.
 
@@ -107,7 +107,7 @@ Com a exposição zerada, envie pela página, sempre para o mesmo símbolo:
 2. Uma compra de 1 a 0,01: rejeitada, com a mensagem `Financial exposure limit exceeded.`
 3. Uma venda de 1 a 0,01: aceita, pois reduz a exposição.
 
-A exposição é mantida entre execuções; uma rejeição inesperada pode vir de ordens anteriores. Para voltar a zero, **apagando todas as ordens gravadas**: `docker compose down -v`.
+A exposição é mantida entre execuções; uma rejeição inesperada pode vir de ordens anteriores. Para voltar a zero, **apagando todas as ordens gravadas** e também as sessões FIX: `docker compose down -v`.
 
 #### Outros resultados
 
@@ -118,7 +118,21 @@ Os demais resultados podem ser vistos na página agindo sobre o OrderAccumulator
 | `docker compose stop orderaccumulator` | Serviço indisponível: a ordem não é enviada (volte com `start`) |
 | `docker compose pause orderaccumulator` | Resultado desconhecido após 10 s, se enviada logo após o comando (volte com `unpause`) |
 
-Para encerrar: `Ctrl+C` e `docker compose down`, que mantém os dados do banco. As imagens copiam o código no build: após alterar o código, execute novamente com `--build`. Para ciclos rápidos com recarga automática, use a execução individual abaixo. Não é possível usar as duas formas ao mesmo tempo, pois ambas usam as portas 5077 e 5173.
+Resultado desconhecido não é rejeição: ao voltar, o OrderAccumulator processa a ordem, e ela passa a contar na exposição se for aceita.
+
+#### Recuperação após falhas
+
+Para ver uma ordem ser recuperada depois de o processo ser morto:
+
+1. `docker compose pause orderaccumulator`
+2. Envie uma ordem pela página: resultado desconhecido após 10 s.
+3. `docker compose kill orderaccumulator` e `docker compose start orderaccumulator`
+
+Sem nenhuma ação na página, o OrderAccumulator pede as mensagens que faltaram, e a ordem é reenviada, processada e contabilizada uma vez. Nos logs (`docker compose logs ordergenerator orderaccumulator`), ela aparece com `decision` no OrderAccumulator e `ExecutionReport ... ignored` no OrderGenerator: a resposta chegou, mas a requisição da página já tinha terminado.
+
+`docker compose down` seguido de `up` mantém a exposição e as sessões. Limites dessa recuperação em `docs/ARCHITECTURE.md`.
+
+Para encerrar: `Ctrl+C` e `docker compose down`, que mantém os dados do banco e as sessões FIX. As imagens copiam o código no build: após alterar o código, execute novamente com `--build`. Para ciclos rápidos com recarga automática, use a execução individual abaixo. Não é possível usar as duas formas ao mesmo tempo, pois ambas usam as portas 5077 e 5173.
 
 ### Execução individual
 
@@ -174,8 +188,20 @@ Seção `Fix` do `appsettings.json` de cada aplicação, que pode ser sobrescrit
 | OrderGenerator | `OrderResponseTimeoutSeconds` | `10` (espera pelo ExecutionReport) |
 | OrderAccumulator | `AcceptHost` / `Port` | `127.0.0.1` / `9878` |
 | OrderAccumulator | `SenderCompId` / `TargetCompId` | `ORDER_ACCUMULATOR` / `ORDER_GENERATOR` |
+| As duas | `FileStorePath` | `fix-store` (diretório da sessão, relativo ao de execução) |
 
-O acceptor adota o intervalo de heartbeat proposto pelo initiator no Logon. Configuração inválida impede a inicialização com uma mensagem indicando a chave. Os números de sequência ficam em memória e são reiniciados a cada Logon: uma mensagem em trânsito durante uma queda se perde e não é reenviada (ver `docs/ARCHITECTURE.md`). Os logs internos do QuickFIX/n (categoria `QuickFix`) aparecem só a partir de `Warning`, o que mantém as mensagens FIX brutas fora dos logs padrão.
+O acceptor adota o intervalo de heartbeat proposto pelo initiator no Logon. Configuração inválida impede a inicialização com uma mensagem indicando a chave. Os logs internos do QuickFIX/n (categoria `QuickFix`) aparecem só a partir de `Warning`, o que mantém as mensagens FIX brutas fora dos logs padrão.
+
+Em `FileStorePath`, cada aplicação guarda os números de sequência e as mensagens enviadas, com os dados das ordens. O diretório é criado na primeira execução e precisa de permissão de escrita: sem ela, a aplicação não inicia. Na execução individual, ele fica em `src/<aplicação>/fix-store`, fora do Git; no Compose, cada aplicação tem seu volume.
+
+Os dois lados precisam concordar sobre a sequência. Se o diretório de um só for apagado, as primeiras tentativas de conexão falham com `MsgSeqNum too low`, e a sessão demora mais a voltar quanto mais mensagens tiverem sido trocadas. Para recomeçar as sessões do zero, apague as duas, com as aplicações paradas. As ordens gravadas e a exposição são mantidas, mas mensagens ainda não entregues se perdem:
+
+```bash
+docker compose down
+docker volume rm flowa-challenge_ordergenerator-fix-store flowa-challenge_orderaccumulator-fix-store
+```
+
+Na execução individual, apague `src/OrderGenerator/fix-store` e `src/OrderAccumulator/fix-store`.
 
 ### API de ordens
 
