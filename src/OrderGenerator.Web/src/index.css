@@ -57,14 +57,6 @@ h2 {
   margin-bottom: 1.5rem;
 }
 
-.provisional-notice {
-  margin: 0;
-  padding: 0.75rem 1rem;
-  border-left: 4px solid var(--warning-border);
-  background: var(--warning-bg);
-  border-radius: 4px;
-}
-
 .layout {
   display: grid;
   gap: 1.5rem;

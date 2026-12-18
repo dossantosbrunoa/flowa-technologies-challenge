@@ -1,15 +1,31 @@
+using OrderAccumulator.Domain.Orders;
+
 namespace OrderAccumulator.Application.Results;
 
-/// <summary>Answer to an order: accepted, or rejected with a reason. Acceptance is not an execution.</summary>
+/// <summary>
+/// Answer to an order. Only a rejection has a reason, and only a conflict has no <see cref="OrderId"/>, as
+/// the identifier found belongs to another order.
+/// </summary>
 public sealed record OrderProcessingResult
 {
-    private OrderProcessingResult(string? rejectionReason) => RejectionReason = rejectionReason;
+    private OrderProcessingResult(
+        OrderProcessingOutcome outcome, Guid? orderId = null, RejectionReason? rejectionReason = null)
+    {
+        Outcome = outcome;
+        OrderId = orderId;
+        RejectionReason = rejectionReason;
+    }
 
-    public static OrderProcessingResult Accepted { get; } = new(rejectionReason: null);
+    public static OrderProcessingResult IdentityConflict { get; } = new(OrderProcessingOutcome.IdentityConflict);
 
-    public string? RejectionReason { get; }
+    public OrderProcessingOutcome Outcome { get; }
 
-    public bool IsAccepted => RejectionReason is null;
+    public Guid? OrderId { get; }
 
-    public static OrderProcessingResult Rejected(string reason) => new(reason);
+    public RejectionReason? RejectionReason { get; }
+
+    public static OrderProcessingResult Accepted(Guid orderId) => new(OrderProcessingOutcome.Accepted, orderId);
+
+    public static OrderProcessingResult Rejected(Guid orderId, RejectionReason reason) =>
+        new(OrderProcessingOutcome.Rejected, orderId, reason);
 }

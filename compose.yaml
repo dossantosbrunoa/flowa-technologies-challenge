@@ -1,14 +1,30 @@
 # Local development only: runs the OrderAccumulator, the OrderGenerator API (Development
 # environment) and the frontend with a single command.
 #   docker compose up --build
-# The exposure limit is not evaluated yet: every order gets the same provisional answer, chosen with
-# PROVISIONAL_ORDER_OUTCOME (Accepted or Rejected).
-# Ports are bound to 127.0.0.1 only. The FIX session (port 9878) stays inside the Compose network.
-# The services do not depend on each other: the OrderGenerator keeps retrying the FIX connection.
+# Ports are bound to 127.0.0.1 only. The FIX session (port 9878) and PostgreSQL stay inside the Compose
+# network (see compose.local-db.yaml to reach the database from the host).
+# POSTGRES_PASSWORD replaces the development-only default password. It applies when the volume is created.
+# The two applications do not depend on each other: the OrderGenerator keeps retrying the FIX connection.
+# The OrderAccumulator waits for the database, where it applies its migrations before accepting orders.
 # stop_grace_period covers the up to 10 s QuickFIX/n waits for the counterparty's Logout reply.
 name: flowa-challenge
 
 services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: order_accumulator
+      POSTGRES_USER: flowa
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-flowa_dev}
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      # Over TCP: during the first initialization the server answers only on its local socket.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "flowa", "-d", "order_accumulator"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
   orderaccumulator:
     build:
       context: .
@@ -16,7 +32,10 @@ services:
     environment:
       DOTNET_ENVIRONMENT: Development
       Fix__AcceptHost: 0.0.0.0
-      ProvisionalOrderResponse__Outcome: ${PROVISIONAL_ORDER_OUTCOME:-Accepted}
+      Database__ConnectionString: Host=postgres;Database=order_accumulator;Username=flowa;Password=${POSTGRES_PASSWORD:-flowa_dev}
+    depends_on:
+      postgres:
+        condition: service_healthy
     stop_grace_period: 15s
 
   ordergenerator:
@@ -39,3 +58,6 @@ services:
       - "127.0.0.1:5173:5173"
     depends_on:
       - ordergenerator
+
+volumes:
+  postgres-data:

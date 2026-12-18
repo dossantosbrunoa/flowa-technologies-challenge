@@ -5,21 +5,25 @@ using System.Net.Sockets;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using OrderAccumulator.Application.Extensions;
 using OrderAccumulator.Infrastructure.Extensions;
+using OrderAccumulator.Infrastructure.Persistence.Contexts;
 using QuickFix;
 
 namespace FlowaChallenge.IntegrationTests;
 
 /// <summary>
 /// Runs both applications in this process, connected by a real FIX session: each test posts orders
-/// to the OrderGenerator API and checks the answer given by the OrderAccumulator.
+/// to the OrderGenerator API and checks the answer given by the OrderAccumulator, which saves them in
+/// a real PostgreSQL.
 /// </summary>
-public sealed class OrderFlowTests : IAsyncLifetime
+[Trait("Category", "Database")]
+public sealed class OrderFlowTests : IClassFixture<PostgresFixture>, IAsyncLifetime
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(20);
 
@@ -30,46 +34,48 @@ public sealed class OrderFlowTests : IAsyncLifetime
     private readonly CapturingLoggerProvider _generatorLogs = new();
     private readonly CapturingLoggerProvider _accumulatorLogs = new();
     private readonly WebApplicationFactory<Program> _generator;
+    private readonly string _connectionString;
     private IHost? _accumulator;
 
-    public OrderFlowTests()
+    public OrderFlowTests(PostgresFixture postgres)
     {
+        _connectionString = postgres.NewDatabase();
         _generator = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder
             .ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["Fix:Port"] = _port.ToString(),
                 ["Fix:SenderCompId"] = _generatorCompId,
                 ["Fix:TargetCompId"] = _accumulatorCompId,
-                ["Fix:HeartbeatIntervalSeconds"] = "1",
                 ["Fix:ReconnectIntervalSeconds"] = "1",
             }))
             .ConfigureLogging(logging => logging.AddProvider(_generatorLogs)));
     }
 
-    [Theory]
-    [InlineData("Accepted", "Order accepted successfully.", "text (none)")]
-    [InlineData("Rejected", "Order rejected by the order processor.", "text Provisional rejection: exposure is not evaluated yet.")]
-    public async Task GivenBothApplications_WhenPostingOrder_ThenApiReturnsTheAccumulatorAnswer(
-        string outcome, string expectedMessage, string expectedLogText)
+    [Fact]
+    public async Task GivenOrdersUpToTheExactLimit_WhenPostingMore_ThenOnlyTheOneExceedingItIsRejected()
     {
-        await StartAccumulatorAsync(outcome);
+        await StartAccumulatorAsync();
         using var client = await CreateLoggedOnClientAsync();
 
-        using var response = await PostOrderAsync(client);
+        // 4 x 50,000 x 500.00 = 100,000,000.00
+        for (var i = 0; i < 4; i++)
+            await AssertAnswerAsync(client, "Buy", 50_000, 500m, "Accepted", "Order accepted successfully.");
+        var rejectedId = await AssertAnswerAsync(
+            client, "Buy", 1, 0.01m, "Rejected", "Financial exposure limit exceeded.");
+        await AssertAnswerAsync(client, "Sell", 1, 0.01m, "Accepted", "Order accepted successfully.");
 
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.Equal(outcome, body.GetProperty("status").GetString());
-        Assert.Equal(expectedMessage, body.GetProperty("message").GetString());
-        var logs = _generatorLogs.MessagesAbout(body.GetProperty("orderId").GetString()!);
-        Assert.Contains(logs, message =>
-            message.Contains($"ExecutionReport {outcome} received") && message.Contains(expectedLogText));
+        var rejectedOrderId = await ReadOrderIdAsync(Guid.Parse(rejectedId));
+        Assert.Contains(_generatorLogs.MessagesAbout(rejectedId), message =>
+            message.Contains("ExecutionReport Rejected received")
+            && message.Contains("text Financial exposure limit exceeded.")
+            && message.Contains($"(OrderID {rejectedOrderId},"));
+        Assert.Equal((99_999_999.99m, 6), await ReadSavedAsync());
     }
 
     [Fact]
     public async Task GivenAcceptedOrder_WhenReadingLogs_ThenEveryStepCarriesItsIdWithoutRawMessages()
     {
-        await StartAccumulatorAsync("Accepted");
+        await StartAccumulatorAsync();
         using var client = await CreateLoggedOnClientAsync();
 
         using var response = await PostOrderAsync(client);
@@ -84,7 +90,7 @@ public sealed class OrderFlowTests : IAsyncLifetime
         Assert.Collection(
             _accumulatorLogs.MessagesAbout(orderId!),
             message => Assert.Contains("NewOrderSingle received (Buy 1000 PETR4 at 35.50)", message),
-            message => Assert.Contains("provisional decision Accepted (exposure limit not evaluated)", message),
+            message => Assert.Contains("decision Accepted (reason none, PETR4 exposure 35500.00)", message),
             message => Assert.Contains("sending ExecutionReport New", message));
         Assert.DoesNotContain(_generatorLogs.Messages, message => message.Contains("8=FIX.4.4"));
     }
@@ -92,7 +98,7 @@ public sealed class OrderFlowTests : IAsyncLifetime
     [Fact]
     public async Task GivenConcurrentOrders_WhenPosting_ThenEachGetsItsOwnAnswer()
     {
-        await StartAccumulatorAsync("Accepted");
+        await StartAccumulatorAsync();
         using var client = await CreateLoggedOnClientAsync();
 
         var responses = await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => PostOrderAsync(client)));
@@ -102,23 +108,27 @@ public sealed class OrderFlowTests : IAsyncLifetime
             (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("orderId").GetString()!));
         Assert.Equal(20, ids.Distinct().Count());
         Assert.All(ids, id => Assert.Equal(3, _accumulatorLogs.MessagesAbout(id).Length));
+        Assert.Equal((20 * 35_500m, 20), await ReadSavedAsync());
     }
 
     [Fact]
-    public async Task GivenAccumulatorStopsAndRestarts_WhenPosting_ThenReturns503AndThenAnswersAgain()
+    public async Task GivenAccumulatorStopsAndRestarts_WhenPosting_ThenReturns503AndThenKeepsAccumulating()
     {
-        await StartAccumulatorAsync("Accepted");
+        await StartAccumulatorAsync();
         using var client = await CreateLoggedOnClientAsync();
+        using var first = await PostOrderAsync(client);
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
 
         await StopAccumulatorAsync();
         await WaitForSessionAsync(loggedOn: false);
         using var unavailable = await PostOrderAsync(client);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, unavailable.StatusCode);
 
-        await StartAccumulatorAsync("Accepted");
+        await StartAccumulatorAsync();
         await WaitForSessionAsync(loggedOn: true);
         using var answered = await PostOrderAsync(client);
         Assert.Equal(HttpStatusCode.OK, answered.StatusCode);
+        Assert.Equal((71_000m, 2), await ReadSavedAsync());
     }
 
     public Task InitializeAsync() => Task.CompletedTask;
@@ -129,7 +139,7 @@ public sealed class OrderFlowTests : IAsyncLifetime
         await StopAccumulatorAsync();
     }
 
-    private async Task StartAccumulatorAsync(string outcome)
+    private async Task StartAccumulatorAsync()
     {
         // Configured in memory only: the output folder holds the appsettings.json of both applications.
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
@@ -139,10 +149,13 @@ public sealed class OrderFlowTests : IAsyncLifetime
             ["Fix:Port"] = _port.ToString(),
             ["Fix:SenderCompId"] = _accumulatorCompId,
             ["Fix:TargetCompId"] = _generatorCompId,
-            ["ProvisionalOrderResponse:Outcome"] = outcome,
+            ["Database:ConnectionString"] = _connectionString,
         });
         builder.Logging.AddProvider(_accumulatorLogs);
-        builder.Services.AddOrderProcessing(builder.Configuration).AddFixAcceptor(builder.Configuration);
+        builder.Services
+            .AddOrderProcessing()
+            .AddPersistence(builder.Configuration)
+            .AddFixAcceptor(builder.Configuration);
 
         _accumulator = builder.Build();
         await _accumulator.StartAsync();
@@ -169,12 +182,50 @@ public sealed class OrderFlowTests : IAsyncLifetime
     {
         var sessionId = new SessionID("FIX.4.4", _generatorCompId, _accumulatorCompId);
         using var timeout = new CancellationTokenSource(Timeout);
-        while ((Session.LookupSession(sessionId) is { IsLoggedOn: true }) != loggedOn)
+        while (IsLoggedOn(sessionId) != loggedOn)
             await Task.Delay(50, timeout.Token);
     }
 
-    private static Task<HttpResponseMessage> PostOrderAsync(HttpClient client) =>
-        client.PostAsJsonAsync("/api/orders", new { symbol = "PETR4", side = "Buy", quantity = 1000, price = 35.50m });
+    private static bool IsLoggedOn(SessionID sessionId)
+    {
+        var session = Session.LookupSession(sessionId);
+        return session != null && session.IsLoggedOn;
+    }
+
+    private static Task<HttpResponseMessage> PostOrderAsync(
+        HttpClient client, string side = "Buy", int quantity = 1000, decimal price = 35.50m) =>
+        client.PostAsJsonAsync("/api/orders", new { symbol = "PETR4", side, quantity, price });
+
+    private static async Task<string> AssertAnswerAsync(
+        HttpClient client, string side, int quantity, decimal price, string expectedStatus, string expectedMessage)
+    {
+        using var response = await PostOrderAsync(client, side, quantity, price);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(expectedStatus, body.GetProperty("status").GetString());
+        Assert.Equal(expectedMessage, body.GetProperty("message").GetString());
+        return body.GetProperty("orderId").GetString()!;
+    }
+
+    /// <summary>Reads the identifier the OrderAccumulator gave to the order.</summary>
+    private async Task<Guid> ReadOrderIdAsync(Guid clOrdId)
+    {
+        await using var context = CreateContext();
+        return (await context.Orders.SingleAsync(order => order.ClOrdId == clOrdId)).Id;
+    }
+
+    /// <summary>Reads the PETR4 exposure and how many orders were saved.</summary>
+    private async Task<(decimal Exposure, int Orders)> ReadSavedAsync()
+    {
+        await using var context = CreateContext();
+        var exposure = await context.FinancialExposures.SingleAsync(
+            e => e.Symbol == OrderAccumulator.Domain.Orders.Symbol.PETR4);
+        return (exposure.CurrentExposure, await context.Orders.CountAsync());
+    }
+
+    private OrderAccumulatorDbContext CreateContext() =>
+        new(new DbContextOptionsBuilder<OrderAccumulatorDbContext>().UseNpgsql(_connectionString).Options);
 
     private static int GetFreePort()
     {

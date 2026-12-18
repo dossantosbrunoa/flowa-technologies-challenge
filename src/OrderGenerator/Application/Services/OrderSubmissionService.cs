@@ -20,9 +20,9 @@ public sealed class OrderSubmissionService(IOrderSubmissionGateway gateway, ILog
             "Order {OrderId}: received ({Side} {Quantity} {Symbol} at {Price})",
             order.Id, side, quantity, symbol, price);
 
-        var outcome = await gateway.SubmitAsync(order, cancellationToken);
+        var result = await gateway.SubmitAsync(order, cancellationToken);
 
-        logger.LogInformation("Order {OrderId}: submission finished as {Outcome}", order.Id, outcome);
-        return new OrderSubmissionResult(order.Id, outcome);
+        logger.LogInformation("Order {OrderId}: submission finished as {Outcome}", order.Id, result.Outcome);
+        return result;
     }
 }

@@ -1,8 +1,10 @@
 using System.Net;
 using System.Net.Sockets;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using OrderAccumulator.Application.Results;
+using OrderAccumulator.Application.Services;
 using OrderAccumulator.Domain.Orders;
 using OrderAccumulator.Infrastructure.Fix.Handlers;
 using OrderAccumulator.Infrastructure.Fix.Sessions;
@@ -23,7 +25,8 @@ public class FixAcceptorHostedServiceTests : IDisposable
     private readonly FixSessionOptions _options;
     private readonly FixAcceptorHostedService _service;
     private readonly TestFixInitiator _initiator;
-    private Func<Order, OrderProcessingResult> _process = _ => OrderProcessingResult.Accepted;
+    private readonly ServiceProvider _services;
+    private Func<Order, OrderProcessingResult> _process = order => OrderProcessingResult.Accepted(order.Id);
 
     public FixAcceptorHostedServiceTests()
     {
@@ -34,11 +37,14 @@ public class FixAcceptorHostedServiceTests : IDisposable
             SenderCompId = _accumulatorCompId,
             TargetCompId = _generatorCompId,
         };
+        _services = new ServiceCollection()
+            .AddScoped<IOrderProcessingService>(_ => new StubOrderProcessingService(order => _process(order)))
+            .BuildServiceProvider();
         _service = new FixAcceptorHostedService(
             Options.Create(_options),
             new FixAcceptorApplication(
                 new NewOrderSingleHandler(
-                    new StubOrderProcessingService(order => _process(order)),
+                    _services.GetRequiredService<IServiceScopeFactory>(),
                     NullLogger<NewOrderSingleHandler>.Instance),
                 NullLogger<FixAcceptorApplication>.Instance),
             NullLoggerFactory.Instance,
@@ -96,43 +102,57 @@ public class FixAcceptorHostedServiceTests : IDisposable
         _process = order =>
         {
             processed = order;
-            return OrderProcessingResult.Accepted;
+            return OrderProcessingResult.Accepted(order.Id);
         };
         await LogOnAsync();
 
-        var reply = await ExchangeAsync(FixMessages.NewOrder("ORDER-7"));
+        var reply = await ExchangeAsync(FixMessages.NewOrder());
 
         Assert.Equal(MsgType.EXECUTION_REPORT, reply.Header.GetString(Tags.MsgType));
-        Assert.Equal("ORDER-7", reply.GetString(Tags.ClOrdID));
+        Assert.Equal(FixMessages.ClOrdId, reply.GetString(Tags.ClOrdID));
         Assert.Equal("0", reply.GetString(Tags.ExecType));
         Assert.Equal("0", reply.GetString(Tags.OrdStatus));
-        Assert.Equal("ORDER-7", processed?.Id);
+        Assert.Equal(Guid.Parse(FixMessages.ClOrdId), processed?.ClOrdId);
+        Assert.Equal(processed?.Id.ToString(), reply.GetString(Tags.OrderID));
     }
 
     [Fact]
     public async Task GivenProcessorRejects_WhenOrderArrives_ThenExecutionReportIsRejectedWithReason()
     {
-        _process = _ => OrderProcessingResult.Rejected("Not today.");
+        _process = order => OrderProcessingResult.Rejected(order.Id, RejectionReason.ExposureLimitExceeded);
         await LogOnAsync();
 
-        var reply = await ExchangeAsync(FixMessages.NewOrder("ORDER-7"));
+        var reply = await ExchangeAsync(FixMessages.NewOrder());
 
         Assert.Equal(MsgType.EXECUTION_REPORT, reply.Header.GetString(Tags.MsgType));
-        Assert.Equal("ORDER-7", reply.GetString(Tags.ClOrdID));
+        Assert.Equal(FixMessages.ClOrdId, reply.GetString(Tags.ClOrdID));
         Assert.Equal("8", reply.GetString(Tags.ExecType));
         Assert.Equal("8", reply.GetString(Tags.OrdStatus));
-        Assert.Equal(OrdRejReason.OTHER, reply.GetInt(Tags.OrdRejReason));
-        Assert.Equal("Not today.", reply.GetString(Tags.Text));
+        Assert.Equal(OrdRejReason.ORDER_EXCEEDS_LIMIT, reply.GetInt(Tags.OrdRejReason));
+        Assert.Equal("Financial exposure limit exceeded.", reply.GetString(Tags.Text));
+    }
+
+    [Fact]
+    public async Task GivenIdentityConflict_WhenOrderArrives_ThenItIsRefusedWithoutStatingADecision()
+    {
+        _process = _ => OrderProcessingResult.IdentityConflict;
+        await LogOnAsync();
+
+        var reply = await ExchangeAsync(FixMessages.NewOrder());
+
+        Assert.Equal(MsgType.BUSINESS_MESSAGE_REJECT, reply.Header.GetString(Tags.MsgType));
+        Assert.Equal(FixMessages.ClOrdId, reply.GetString(Tags.BusinessRejectRefID));
+        Assert.Equal("ClOrdID already used by an order with other terms.", reply.GetString(Tags.Text));
     }
 
     [Fact]
     public async Task GivenUnknownSymbol_WhenOrderArrives_ThenItIsRejectedWithoutReachingTheProcessor()
     {
         var processed = false;
-        _process = _ =>
+        _process = order =>
         {
             processed = true;
-            return OrderProcessingResult.Accepted;
+            return OrderProcessingResult.Accepted(order.Id);
         };
         await LogOnAsync();
 
@@ -158,25 +178,49 @@ public class FixAcceptorHostedServiceTests : IDisposable
             BusinessRejectReason.CONDITIONALLY_REQUIRED_FIELD_MISSING, reply.GetInt(Tags.BusinessRejectReason));
     }
 
+    [Theory]
+    [InlineData("ORDER-7")]
+    [InlineData("00000000-0000-0000-0000-000000000000")]
+    public async Task GivenInvalidClOrdId_WhenOrderArrives_ThenItIsRefusedWithoutReachingTheProcessor(string clOrdId)
+    {
+        var processed = false;
+        _process = order =>
+        {
+            processed = true;
+            return OrderProcessingResult.Accepted(order.Id);
+        };
+        await LogOnAsync();
+
+        var reply = await ExchangeAsync(FixMessages.NewOrder(clOrdId));
+
+        Assert.Equal(MsgType.BUSINESS_MESSAGE_REJECT, reply.Header.GetString(Tags.MsgType));
+        Assert.Equal(clOrdId, reply.GetString(Tags.BusinessRejectRefID));
+        Assert.Equal("ClOrdID must be a non-empty GUID.", reply.GetString(Tags.Text));
+        Assert.False(processed);
+        FixMessages.AssertValidFix44(reply);
+    }
+
     [Fact]
     public async Task GivenProcessingFails_WhenNextOrderArrives_ThenFailureIsReportedAndSessionKeepsWorking()
     {
-        _process = order => order.Id == "FAILS"
+        var failingId = Guid.NewGuid();
+        var workingId = Guid.NewGuid().ToString();
+        _process = order => order.ClOrdId == failingId
             ? throw new InvalidOperationException("internal detail")
-            : OrderProcessingResult.Accepted;
+            : OrderProcessingResult.Accepted(order.Id);
         await LogOnAsync();
 
-        var failure = await ExchangeAsync(FixMessages.NewOrder("FAILS"));
+        var failure = await ExchangeAsync(FixMessages.NewOrder(failingId.ToString()));
 
         Assert.Equal(MsgType.BUSINESS_MESSAGE_REJECT, failure.Header.GetString(Tags.MsgType));
-        Assert.Equal("FAILS", failure.GetString(Tags.BusinessRejectRefID));
+        Assert.Equal(failingId.ToString(), failure.GetString(Tags.BusinessRejectRefID));
         Assert.Equal("The order could not be processed.", failure.GetString(Tags.Text));
         FixMessages.AssertValidFix44(failure);
 
-        Assert.True(_initiator.Send(FixMessages.NewOrder("WORKS")));
+        Assert.True(_initiator.Send(FixMessages.NewOrder(workingId)));
         Assert.True(await WaitUntilAsync(() => _initiator.ApplicationMessagesReceived.Count == 2));
         var reply = _initiator.ApplicationMessagesReceived.Last();
-        Assert.Equal("WORKS", reply.GetString(Tags.ClOrdID));
+        Assert.Equal(workingId, reply.GetString(Tags.ClOrdID));
         Assert.Equal("0", reply.GetString(Tags.ExecType));
     }
 
@@ -228,5 +272,6 @@ public class FixAcceptorHostedServiceTests : IDisposable
         _initiator.Dispose();
         _service.StopAsync(CancellationToken.None).GetAwaiter().GetResult();
         _service.Dispose();
+        _services.Dispose();
     }
 }

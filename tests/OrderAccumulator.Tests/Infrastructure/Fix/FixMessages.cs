@@ -11,8 +11,10 @@ internal static class FixMessages
 {
     private static readonly DataDictionary Dictionary = new(FixSessionSettingsFactory.DataDictionaryPath);
 
+    public const string ClOrdId = "0f8fad5b-d9cb-469f-a165-70867728950e";
+
     public static NewOrderSingle NewOrder(
-        string clOrdId = "ORDER-1",
+        string clOrdId = ClOrdId,
         string symbol = "PETR4",
         char side = Side.BUY,
         decimal quantity = 100m,

@@ -1,20 +1,15 @@
-using OrderAccumulator.Application.Options;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using OrderAccumulator.Application.Services;
 
 namespace OrderAccumulator.Application.Extensions;
 
 public static class OrderProcessingServiceCollectionExtensions
 {
-    /// <summary>Registers order processing (provisional answers for now).</summary>
-    public static IServiceCollection AddOrderProcessing(this IServiceCollection services, IConfiguration configuration)
+    /// <summary>Registers order processing. The persistence contracts must be registered separately.</summary>
+    public static IServiceCollection AddOrderProcessing(this IServiceCollection services)
     {
-        services.AddOptions<ProvisionalOrderResponseOptions>()
-            .Bind(configuration.GetSection(ProvisionalOrderResponseOptions.SectionName))
-            .Validate(
-                o => o.Outcome is null || Enum.IsDefined(o.Outcome.Value),
-                "ProvisionalOrderResponse:Outcome must be Accepted or Rejected.")
-            .ValidateOnStart();
-        services.AddSingleton<IOrderProcessingService, OrderProcessingService>();
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddScoped<IOrderProcessingService, OrderProcessingService>();
 
         return services;
     }

@@ -1,0 +1,6 @@
+# Optional: publishes PostgreSQL on 127.0.0.1:5432, to run the OrderAccumulator outside Docker.
+#   docker compose -f compose.yaml -f compose.local-db.yaml up -d postgres
+services:
+  postgres:
+    ports:
+      - "127.0.0.1:5432:5432"

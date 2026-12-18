@@ -27,8 +27,11 @@ internal static class FixTestSupport
     }
 
     /// <summary>Whether the application's own session, identified by its options, is logged on.</summary>
-    public static bool IsLoggedOn(FixSessionOptions options) =>
-        Session.LookupSession(FixSessionSettingsFactory.CreateSessionId(options)) is { IsLoggedOn: true };
+    public static bool IsLoggedOn(FixSessionOptions options)
+    {
+        var session = Session.LookupSession(FixSessionSettingsFactory.CreateSessionId(options));
+        return session != null && session.IsLoggedOn;
+    }
 
     public static int GetFreePort()
     {
