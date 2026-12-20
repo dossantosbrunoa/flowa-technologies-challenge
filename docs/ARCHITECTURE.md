@@ -21,7 +21,7 @@ O OrderGenerator abre a sessão FIX, e só o OrderAccumulator acessa o banco.
 - Toda interface do projeto tem o nome da implementação com `I` na frente (`IOrderSubmissionGateway` → `OrderSubmissionGateway`). Mapeadores, factories e modelos não têm interface.
 - O OrderGenerator é responsável pela apresentação e pela orquestração das ordens. O OrderAccumulator é responsável pelas regras financeiras e pelo processamento das ordens.
 - FIX é uma fronteira de infraestrutura. Respostas da API pública não devem expor mensagens FIX brutas nem detalhes internos da sessão. Os resultados aceito, rejeitado e desconhecido devem ser diferenciados.
-- Usar os mecanismos nativos de recuperação de sessão do FIX. As aplicações não reenviam ordens por conta própria.
+- Usar os mecanismos nativos de recuperação de sessão do FIX. As aplicações não reenviam ordens por conta própria; o usuário pode reenviar uma ordem com resultado desconhecido, identificada pela mesma chave.
 - As aplicações devem permanecer executáveis de forma independente e não devem referenciar uma à outra.
 - Preferir código simples, testável e entrega incremental.
 
@@ -29,12 +29,12 @@ O OrderGenerator abre a sessão FIX, e só o OrderAccumulator acessa o banco.
 
 - `FlowaChallenge.sln` (formato SLN clássico), todos os projetos com alvo `net10.0`; SDK fixado por `global.json` (10.0.100, roll forward `latestFeature`).
 - `src/OrderGenerator`: ASP.NET Core. `GET /health` (Minimal API) e `POST /api/orders` (controller MVC), organizados em pastas:
-  - `Controllers`: controller, contratos HTTP (validação por DataAnnotations, incluindo múltiplo de 0.01) e regras JSON estritas: enums só por nome (rejeita números, strings numéricas e combinações como `"PETR4, VALE3"`), decimais só quando representados exatamente (sem o arredondamento silencioso do leitor padrão) e propriedades duplicadas recusadas. As propriedades do contrato são anuláveis com `[Required]` para que campo ausente ou nulo seja reportado por campo; uma fábrica de resposta 400 (`InvalidRequestResponse`) padroniza os erros por nome de campo, distingue campo vazio ("is required") de valor inválido ("has an invalid value") e usa a chave `body` para problemas no corpo inteiro, sem mensagens do desserializador.
-  - `Application`: `OrderSubmissionService` (injetado no controller por `IOrderSubmissionService`) gera o identificador da ordem e a submete pela fronteira `IOrderSubmissionGateway`, cujo resultado distingue aceita, rejeitada, indisponível (não enviada) e desconhecida.
+  - `Controllers`: controller, contratos HTTP (validação por DataAnnotations, incluindo múltiplo de 0.01) e regras JSON estritas: enums só por nome (rejeita números, strings numéricas e combinações como `"PETR4, VALE3"`), decimais só quando representados exatamente (sem o arredondamento silencioso do leitor padrão) e propriedades duplicadas recusadas. As propriedades do contrato são anuláveis com `[Required]` para que campo ausente ou nulo seja reportado por campo; uma fábrica de resposta 400 (`InvalidRequestResponse`) padroniza os erros por nome de campo, distingue campo vazio ("is required") de valor inválido ("has an invalid value") e usa a chave `body` para problemas no corpo inteiro, sem mensagens do desserializador. `Controllers/Binding` lê o cabeçalho `Idempotency-Key` e soma seus erros aos do corpo.
+  - `Application`: `OrderSubmissionService` (injetado no controller por `IOrderSubmissionService`) cria a ordem com a chave do cliente como identificador e a submete pela fronteira `IOrderSubmissionGateway`, cujo resultado distingue aceita, rejeitada, indisponível (não enviada), desconhecida, em andamento e conflito de identidade.
   - `Domain`: enums (`Symbol`, `OrderSide`, `OrderStatus`) e `Order` imutável, sem regras financeiras nem dependências de infraestrutura.
   - `Controllers/OpenApi`: documentação OpenAPI nativa (`Microsoft.AspNetCore.OpenApi`) com Swagger UI (`Swashbuckle.AspNetCore.SwaggerUI`), expostas somente em Development. As mesmas regras JSON (enums por nome, números estritos) são aplicadas ao MVC e às opções lidas pelo gerador; um schema transformer completa o que o gerador não infere (enums textuais e decimais como `number`, que os conversores customizados ocultam do gerador, `multipleOf: 0.01` e exemplo de requisição) e um document transformer remove `null` das propriedades obrigatórias, pois a API rejeita `null` mesmo com propriedades anuláveis em C#. Testes validam o documento real e confrontam seus limites com o comportamento da API.
   - `Infrastructure/Fix`: initiator FIX 4.4 (QuickFIX/n `SocketInitiator`) executado por um `IHostedService`, `OrderSubmissionGateway` (implementação de `IOrderSubmissionGateway`) e mapeamento entre o domínio e as mensagens FIX.
-- `src/OrderGenerator.Web`: frontend React + TypeScript criado com Vite (npm, `package-lock.json` versionado), fora da solução .NET e sem projeto C#. Estrutura: `types` (contrato da API em tipos TS), `api` (cliente `POST /api/orders` que classifica a resposta em aceita, rejeitada, dados inválidos, indisponível, desconhecida, falha técnica ou falha de comunicação, sem expor payload técnico), `validation` (mesmas regras de entrada da API, sem arredondar valores, e filtros de digitação: quantidade só com dígitos e preço com máscara de vírgula automática; alterações que mudariam o significado do valor são recusadas com mensagem em vez de transformadas) e `components` (formulário e resultado). Testes em `tests/` (espelhando `src/`) com Vitest, Testing Library e jsdom; `fetch` é simulado, sem backend. Estado com hooks nativos; envio único por vez (botão bloqueado e guarda contra duplo clique, que não equivale a idempotência) e sem retry automático. Em desenvolvimento, o proxy do Vite encaminha `/api` para o backend; publicação integrada ao ASP.NET não faz parte do escopo atual.
+- `src/OrderGenerator.Web`: frontend React + TypeScript criado com Vite (npm, `package-lock.json` versionado), fora da solução .NET e sem projeto C#. Estrutura: `types` (contrato da API em tipos TS), `api` (cliente `POST /api/orders` que classifica a resposta em aceita, rejeitada, dados inválidos, indisponível, em andamento, conflito de chave, desconhecida, falha técnica ou falha de comunicação, sem expor payload técnico), `validation` (mesmas regras de entrada da API, sem arredondar valores, e filtros de digitação: quantidade só com dígitos e preço com máscara de vírgula automática; alterações que mudariam o significado do valor são recusadas com mensagem em vez de transformadas) e `components` (formulário e resultado). `submission.ts` guarda a ordem como foi enviada, com sua chave, e decide o que se sabe dela após cada tentativa. Testes em `tests/` (espelhando `src/`) com Vitest, Testing Library e jsdom; `fetch` é simulado, sem backend. Estado com hooks nativos; envio único por vez (botão bloqueado e guarda contra duplo clique; a idempotência vem da chave) e sem retry automático. Em desenvolvimento, o proxy do Vite encaminha `/api` para o backend; publicação integrada ao ASP.NET não faz parte do escopo atual.
 - `src/OrderAccumulator`: .NET Generic Host (Worker SDK). `Infrastructure/Fix` contém o acceptor FIX 4.4 (QuickFIX/n `ThreadedSocketAcceptor`) executado por um `IHostedService`, o `NewOrderSingleHandler`, que processa cada ordem recebida e a responde, e a conversão das mensagens. `Domain` contém a ordem (`Orders`) e a regra de exposição (`Exposures/FinancialExposure`), sem dependência de FIX nem de banco. `OrderProcessingService`, em `Application/Services`, conduz a transação de cada ordem pelos contratos de `Application/Repositories`. `Infrastructure/Persistence` os implementa com EF Core e PostgreSQL: `Contexts`, `Configurations` (mapeamento por Fluent API), `Repositories`, `Migrations` e `Initialization`.
 - `tests/OrderGenerator.Tests`, `tests/OrderAccumulator.Tests`: xUnit (v2), cada um referenciando apenas a própria aplicação. `tests/FlowaChallenge.IntegrationTests` é o único projeto que referencia as duas: executa ambas no mesmo processo, conectadas por uma sessão FIX real, e verifica o fluxo de `POST /api/orders` até o banco e a resposta, inclusive a recuperação após quedas. Nesses testes, um intermediário TCP corta a conexão no momento escolhido, e o OrderAccumulator volta a partir de uma cópia do armazenamento feita naquele instante. Os testes que dependem do banco usam um PostgreSQL real via Testcontainers, com um banco por teste, e são marcados com `Category=Database`. O OrderGenerator usa `WebApplicationFactory` para testes HTTP em memória.
 - Composição: o `Program.cs` de cada aplicação apenas chama extensions de `IServiceCollection` definidas na pasta `Extensions` da camada dona do recurso (`AddOrderGeneratorApi` em `Controllers`, `AddOrderSubmission` e `AddOrderProcessing` em `Application`, `AddPersistence` e `AddFixInitiator`/`AddFixAcceptor` em `Infrastructure`) e, no OrderGenerator, configura o pipeline HTTP. No OrderAccumulator, `AddOrderAccumulator` reúne as três chamadas na ordem exigida (banco antes da porta FIX) e é usada também pelos testes. A implementação de `IOrderSubmissionGateway` é registrada por `AddFixInitiator`, separada do serviço de aplicação.
@@ -58,12 +58,31 @@ O OrderGenerator abre a sessão FIX, e só o OrderAccumulator acessa o banco.
 ## Troca de ordens
 
 - **Fluxo:** `OrderSubmissionGateway` envia a NewOrderSingle e aguarda o ExecutionReport; `NewOrderSingleHandler` a recebe e responde. O passo a passo está no diagrama de [Persistência e consistência](#persistência-e-consistência).
-- **Correlação:** o ClOrdID é o identificador da ordem gerado pelo OrderGenerator (Guid), devolvido no ExecutionReport e igual ao `orderId` da API. O OrderID é outro identificador, gerado pelo OrderAccumulator. O gateway registra a ordem pendente antes de enviá-la e conclui apenas a que tem o mesmo ClOrdID.
+- **Correlação:** o ClOrdID é a chave enviada pelo cliente em `Idempotency-Key` (UUID), devolvido no ExecutionReport e igual ao `orderId` da API. O OrderID é outro identificador, gerado pelo OrderAccumulator. O gateway registra a ordem pendente antes de enviá-la e só a conclui com um ExecutionReport de mesmo ClOrdID e mesmos termos (símbolo, lado, quantidade e preço), pois um relatório atrasado pode ser de outra ordem com a mesma chave. Uma recusa é associada à tentativa pelo RefSeqNum, e a de uma tentativa anterior é ignorada.
 - **NewOrderSingle:** ordem limitada (OrdType `2`), com Symbol, Side, OrderQty, Price e TransactTime em UTC. Enums são convertidos explicitamente para as constantes FIX. O dicionário FIX 4.4 não obriga OrderQty nem Price; o OrderAccumulator os exige.
 - **ExecutionReport:** aceitação com ExecType e OrdStatus `New`, LeavesQty igual à quantidade e CumQty e AvgPx zero, pois aceitar não é executar. Rejeição com ExecType e OrdStatus `Rejected`, LeavesQty zero, OrdRejReason e Text. OrderID é o identificador da ordem gravada, igual em respostas repetidas; ExecID é novo a cada relatório. Uma ordem não suportada não é gravada, e seu OrderID vale só para aquele relatório. O limite excedido usa OrdRejReason `3` (Order exceeds limit), que o OrderGenerator converte em um código próprio (`rejectionReason`), traduzido pela página; o Text do FIX fica só no log. O OrderGenerator só interpreta as combinações New/New e Rejected/Rejected; qualquer outra não conta como resposta.
-- **Resultados no OrderGenerator:** sem sessão ativa, a ordem não é enviada (503). Sem resposta em `Fix:OrderResponseTimeoutSeconds` (10 s), falha no envio ou queda da sessão, o resultado é desconhecido (504 com `orderId`). Uma resposta atrasada é registrada e ignorada. O OrderGenerator não submete a ordem de novo; o reenvio, quando ocorre, é do protocolo.
-- **Mensagens inválidas no OrderAccumulator:** campo ausente ou formato inválido é recusado pelo protocolo (Reject ou BusinessMessageReject); valor bem formado mas não suportado (símbolo, lado, tipo, quantidade ou preço) recebe ExecutionReport `Rejected`. Uma falha inesperada no processamento é registrada e respondida com BusinessMessageReject: o QuickFIX/n não avança a sequência quando a exceção escapa do callback, o que travaria a sessão. O OrderGenerator trata essas recusas técnicas como resultado desconhecido: de imediato quando a recusa identifica a ordem, ou ao esgotar o tempo de espera quando não identifica.
+- **Resultados no OrderGenerator:** sem sessão ativa, a ordem não é enviada (503). Sem resposta em `Fix:OrderResponseTimeoutSeconds` (10 s), falha no envio ou queda da sessão, o resultado é desconhecido (504 com `orderId`). Se a mesma chave ainda aguarda resposta, a segunda requisição não é enviada (409). Uma resposta atrasada é registrada e ignorada. O OrderGenerator não submete a ordem de novo por conta própria: o reenvio é do protocolo ou pedido pelo cliente.
+- **Mensagens inválidas no OrderAccumulator:** campo ausente ou formato inválido é recusado pelo protocolo (Reject ou BusinessMessageReject); valor bem formado mas não suportado (símbolo, lado, tipo, quantidade ou preço) recebe ExecutionReport `Rejected`. Uma falha inesperada no processamento é registrada e respondida com BusinessMessageReject: o QuickFIX/n não avança a sequência quando a exceção escapa do callback, o que travaria a sessão. O OrderGenerator trata essas recusas técnicas, exceto o conflito de identidade, como resultado desconhecido: de imediato quando a recusa identifica a ordem, ou ao esgotar o tempo de espera quando não identifica.
 - **Logs:** cada etapa registra o identificador da ordem em `Information`; as situações anormais, em `Warning` ou `Error`. As mensagens FIX brutas só aparecem se o nível da categoria `QuickFix` for reduzido.
+
+## Idempotência da API
+
+Sem um identificador, o servidor não distingue a repetição de uma ordem de uma nova ordem com os mesmos dados. Só o cliente conhece a intenção, então `POST /api/orders` exige dele a chave `Idempotency-Key`, usada como ClOrdID até o banco.
+
+- **Obrigatória:** com uma chave opcional, quem perdesse a conexão sem receber resposta não teria como reenviar com segurança.
+- **Garantia:** vem do OrderAccumulator (ver Idempotência em [Persistência e consistência](#persistência-e-consistência)). O registro de ordens pendentes no gateway só evita envios simultâneos da mesma chave.
+- **O que se repete:** a decisão gravada, não a resposta HTTP. Uma rejeição continua rejeição, mesmo que o limite já comporte a ordem.
+- **Reenvio:** é uma mensagem FIX nova, com outro MsgSeqNum e o mesmo ClOrdID. PossDupFlag fica só com o reenvio nativo. PossResend não é usado: o OrderAccumulator verifica sempre o ClOrdID, e a indicação não mudaria a decisão.
+- **Página:** troca a chave quando um campo muda ou depois de uma ordem aceita ou rejeitada; mantém quando o resultado é desconhecido ou nada foi processado.
+
+O cabeçalho segue a ideia do rascunho do IETF `draft-ietf-httpapi-idempotency-key-header`, incluindo 409 e 422, com simplificações: UUID sem aspas, sem expiração e sem impressão digital da requisição, substituída pela comparação dos termos da ordem.
+
+| Decisão | Alternativa | Motivo |
+|---|---|---|
+| Conflito reconhecido pelo Text da recusa e pelo RefSeqNum | ExecutionReport `Rejected` com OrdRejReason `6` | Declararia rejeitada uma identidade que pode ter sido aceita |
+| | Tag própria | Exigiria alterar o dicionário FIX |
+
+O texto do conflito é repetido nas duas aplicações, e um teste de integração verifica que coincide. Se divergir, o resultado passa a ser desconhecido, nunca uma decisão errada.
 
 ## Exposição financeira
 
@@ -82,7 +101,7 @@ sequenceDiagram
     participant A as OrderAccumulator
     participant D as PostgreSQL
 
-    W->>G: POST /api/orders
+    W->>G: POST /api/orders (Idempotency-Key)
     G->>A: NewOrderSingle (ClOrdID)
     A->>D: Inicia a transação e busca a ordem pelo ClOrdID
     A->>D: Bloqueia a exposição do símbolo (FOR UPDATE)
@@ -104,9 +123,9 @@ sequenceDiagram
 - **Modelo:** PostgreSQL, acessado só pelo OrderAccumulator. `FinancialExposures` tem a exposição atual por símbolo; `Orders`, cada ordem válida avaliada, aceita ou rejeitada, com o motivo. Mensagens inválidas não são gravadas. Check constraints repetem os limites do domínio como segunda proteção.
 - **Transação por ordem** (Read Committed): busca a ordem pelo ClOrdID, bloqueia a exposição do símbolo (`SELECT ... FOR UPDATE`), busca a ordem de novo, aplica a regra, grava a ordem e a exposição e confirma. Uma falha desfaz as duas gravações. O ExecutionReport só é enviado depois do commit, sem transação aberta.
 - **Concorrência:** ordens do mesmo símbolo são avaliadas uma por vez; símbolos diferentes não esperam entre si. Com uma única sessão FIX as ordens já chegam em sequência; o bloqueio protege o limite se houver mais sessões ou instâncias.
-- **Idempotência:** uma ordem com ClOrdID já processado e os mesmos termos (símbolo, lado, quantidade e preço) recebe a decisão gravada e não é contabilizada de novo. O índice único em `ClOrdId` garante isso mesmo entre transações simultâneas. Vale para o processamento financeiro: cada `POST /api/orders` cria uma ordem nova.
-- **Conflito de identidade:** um ClOrdID já usado com outros termos recebe BusinessMessageReject, apresentado como resultado desconhecido. Um ExecutionReport `Rejected` contradiria a decisão da ordem original.
-- **Identificadores:** `Id` (OrderID) é a chave primária, gerada pelo OrderAccumulator; `ClOrdId` vem do OrderGenerator. Custa uma coluna e um índice a mais, mas a chave não depende de outra aplicação.
+- **Idempotência:** uma ordem com ClOrdID já processado e os mesmos termos (símbolo, lado, quantidade e preço) recebe a decisão gravada e não é contabilizada de novo. O índice único em `ClOrdId` garante isso mesmo entre transações simultâneas.
+- **Conflito de identidade:** um ClOrdID já usado com outros termos recebe BusinessMessageReject, apresentado como 422. Um ExecutionReport `Rejected` contradiria a decisão da ordem original.
+- **Identificadores:** `Id` (OrderID) é a chave primária, gerada pelo OrderAccumulator; `ClOrdId` vem do cliente, pelo OrderGenerator. Custa uma coluna e um índice a mais, mas a chave não depende de outra aplicação.
 - **Inicialização:** as migrations, que criam também as três exposições zeradas, são aplicadas antes de abrir a porta FIX; se falharem, o OrderAccumulator encerra sem receber ordens. Aplicá-las na inicialização facilita a execução local e não é uma recomendação geral para produção.
 - **Tempo limite:** 5 s para conectar e 5 s por comando, incluindo a espera pelo bloqueio, pois o processamento ocupa a thread da sessão FIX.
 
@@ -138,7 +157,7 @@ O que acontece com uma ordem, conforme o momento da falha:
 | Depois do commit, antes de a sequência avançar | É reenviada e respondida com a decisão gravada e o mesmo OrderID |
 | Depois de o ExecutionReport ser gravado na sessão, antes de chegar | O mesmo relatório é retransmitido, com o mesmo ExecID |
 
-Nos três casos, a requisição HTTP original já terminou com 504, e a resposta recuperada é apenas registrada no log do OrderGenerator. Ela não conclui outra requisição, porque a correlação é pelo ClOrdID.
+Nos três casos, a requisição HTTP original já terminou com 504, e a resposta recuperada é apenas registrada no log do OrderGenerator. Se o cliente já tiver reenviado a ordem, a resposta recuperada pode concluir o reenvio, pois a decisão é a mesma.
 
 A recuperação nativa só se tornou segura com a idempotência do processamento: antes dela, uma ordem reenviada poderia contar duas vezes.
 
@@ -147,10 +166,10 @@ A recuperação nativa só se tornou segura com a idempotência do processamento
 - Não é entrega exatamente uma vez. O FIX pode repetir mensagens; o que ocorre uma única vez é a contabilização.
 - A sessão e o PostgreSQL são gravados separadamente, sem transação entre eles. O commit vem antes da resposta, e a idempotência cobre o intervalo.
 - O OrderGenerator não guarda requisições HTTP pendentes: se reiniciar, a resposta chega sem ninguém à espera.
-- Uma ordem recusada por falha técnica, como banco indisponível, é considerada entregue pelo protocolo e não volta. O resultado segue desconhecido, e nada foi contabilizado se o commit não ocorreu.
+- Uma ordem recusada por falha técnica, como banco indisponível, é considerada entregue pelo protocolo e não volta. Nada foi contabilizado se o commit não ocorreu, e cabe ao usuário reenviá-la com a mesma chave.
 - O QuickFIX/n recusa mensagens enviadas há mais de 120 s e as considera entregues. O reenvio renova esse horário, mas uma ordem que fique parada na conexão além desse tempo, com o OrderAccumulator travado, pode ser descartada sem ser processada.
 - O QuickFIX/n não força a escrita em disco. Os arquivos resistem à morte do processo, mas não necessariamente a uma queda do sistema operacional.
-- Uma ordem com resultado desconhecido pode ser aceita bem depois, sem prazo de validade. Se o usuário tiver enviado outra igual, as duas contam.
+- Uma ordem com resultado desconhecido pode ser aceita bem depois, sem prazo de validade. Se o usuário tiver enviado outra igual com outra chave, as duas contam.
 - Os arquivos da sessão contêm as mensagens FIX e crescem até um reset coordenado, descrito no README.
 
 | Decisão | Alternativa | Motivo |
@@ -162,15 +181,18 @@ Em troca, uma gravação lenta atrasa as demais mensagens da sessão. O desafio 
 
 ## Decisões em aberto
 
-Consulta de ordens com resultado desconhecido, consulta da exposição e observabilidade além dos logs. Esses pontos ainda não foram implementados nem definidos.
+Consulta de ordens e da exposição, e observabilidade além dos logs. Esses pontos ainda não foram implementados nem definidos.
 
 ## Estado atual
 
-O OrderGenerator valida ordens, envia-as ao OrderAccumulator via FIX 4.4 e mapeia a resposta para HTTP: 200 (aceita/rejeitada, com o motivo quando o limite é excedido), 503 (não enviada), 504 (resultado desconhecido, com `orderId`) e 500 genérico; erros de entrada retornam 400 ProblemDetails sem mensagens internas do desserializador. A API é documentada por OpenAPI/Swagger UI em Development e consumida pelo frontend React. O OrderAccumulator aplica o limite de exposição por símbolo e grava ordens e exposição no PostgreSQL.
+O OrderGenerator valida ordens, envia-as ao OrderAccumulator via FIX 4.4 e mapeia a resposta para HTTP: 200 (aceita/rejeitada, com o motivo quando o limite é excedido), 409 (mesma chave em andamento), 422 (chave de outra ordem), 503 (não enviada), 504 (resultado desconhecido, com `orderId`) e 500 genérico; erros de entrada retornam 400 ProblemDetails sem mensagens internas do desserializador. A API é documentada por OpenAPI/Swagger UI em Development e consumida pelo frontend React. O OrderAccumulator aplica o limite de exposição por símbolo e grava ordens e exposição no PostgreSQL.
 
 Limitações atuais:
 
-- Uma ordem com resultado desconhecido pode ser contabilizada depois, e o usuário não é avisado: não há consulta dessa ordem nem da exposição. A recuperação da sessão resolve a entrega, não essa informação.
+- Uma ordem com resultado desconhecido pode ser contabilizada depois, e o usuário não é avisado: para saber a decisão, precisa reenviá-la com a mesma chave. Não há consulta de ordens nem da exposição.
+- A chave é fixada pela primeira ordem gravada, não pela primeira requisição: se esta falhar antes do commit e a chave voltar com outros dados, eles é que são processados. A página nunca faz isso.
+- A página guarda a chave só em memória e mostra uma ordem por vez: recarregá-la ou enviar outra ordem perde a opção de reenviar a anterior. `crypto.randomUUID()` exige `localhost` ou HTTPS.
+- O 409 vale para uma instância do OrderGenerator; com várias, a contabilização única continua garantida pelo banco.
 - Com o banco indisponível durante a execução, a ordem aparece como resultado desconhecido (504), mesmo quando nada foi gravado, e a espera atrasa as demais ordens da sessão.
 - A primeira ordem após iniciar o OrderAccumulator leva alguns segundos, enquanto o EF Core é carregado; em uma máquina lenta pode passar dos 10 s de espera e aparecer como 504, embora processada.
 - Uma queda abrupta do OrderAccumulator só é percebida quando a conexão ou o heartbeat falha; até lá, uma ordem pode resultar em 504 em vez de 503.

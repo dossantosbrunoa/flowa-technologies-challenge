@@ -8,7 +8,7 @@ namespace OrderGenerator.Infrastructure.Fix.Sessions;
 
 /// <summary>
 /// QuickFIX/n callbacks for the OrderGenerator session: delivers each answer to the
-/// gateway and refuses any other application message.
+/// gateway, hands it each message sent and refuses any other application message.
 /// </summary>
 public sealed class FixInitiatorApplication(
     OrderSubmissionGateway gateway,
@@ -36,9 +36,7 @@ public sealed class FixInitiatorApplication(
             LogRefusal(message, sessionID, "Reject");
     }
 
-    public void ToApp(Message message, SessionID sessionID)
-    {
-    }
+    public void ToApp(Message message, SessionID sessionID) => gateway.HandleSending(message);
 
     public void FromApp(Message message, SessionID sessionID)
     {

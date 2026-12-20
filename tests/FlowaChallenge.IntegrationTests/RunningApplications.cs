@@ -175,8 +175,17 @@ internal sealed class RunningApplications : IAsyncDisposable
         }
     }
 
-    public Task<HttpResponseMessage> PostOrderAsync(string side = "Buy", int quantity = 1000, decimal price = 35.50m) =>
-        _client!.PostAsJsonAsync("/api/orders", new { symbol = "PETR4", side, quantity, price });
+    /// <summary>Posts an order; without a key, a new one is used.</summary>
+    public Task<HttpResponseMessage> PostOrderAsync(
+        string side = "Buy", int quantity = 1000, decimal price = 35.50m, Guid? key = null)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, "/api/orders")
+        {
+            Content = JsonContent.Create(new { symbol = "PETR4", side, quantity, price }),
+        };
+        request.Headers.Add("Idempotency-Key", (key ?? Guid.NewGuid()).ToString());
+        return _client!.SendAsync(request);
+    }
 
     /// <summary>Posts an order, checks the HTTP status and returns the order identifier, when there is one.</summary>
     public async Task<string?> PostOrderAsync(HttpStatusCode expectedStatus, int quantity = 1000, decimal price = 35.50m)

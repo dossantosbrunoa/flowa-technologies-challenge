@@ -10,17 +10,23 @@ using OrderGenerator.Infrastructure.Options;
 using QuickFix;
 using QuickFix.FIX44;
 using QuickFix.Fields;
+using Message = QuickFix.Message;
 
 namespace OrderGenerator.Infrastructure.Fix.Gateways;
 
 /// <summary>
 /// Sends orders to the OrderAccumulator over the FIX session and waits for the ExecutionReport with
-/// the same ClOrdID. An order is sent once and never retried: without an answer its result is unknown.
+/// the same ClOrdID and terms. An order is sent once and never retried: without an answer its result is
+/// unknown, and the caller may submit it again with the same identifier.
 /// </summary>
 public sealed class OrderSubmissionGateway(
     IOptions<FixSessionOptions> options,
     ILogger<OrderSubmissionGateway> logger) : IOrderSubmissionGateway
 {
+    // The text the OrderAccumulator gives to this refusal: FIX 4.4 has no BusinessRejectReason for it. If
+    // the texts differ, the result is unknown instead of a conflict.
+    private const string IdentityConflictText = "ClOrdID already used by an order with other terms.";
+
     private readonly ConcurrentDictionary<Guid, PendingOrder> _pending = new();
 
     public async Task<OrderSubmissionResult> SubmitAsync(Order order, CancellationToken cancellationToken)
@@ -28,10 +34,15 @@ public sealed class OrderSubmissionGateway(
         var settings = options.Value;
         var sessionId = FixSessionSettingsFactory.CreateSessionId(settings);
         var message = NewOrderSingleMapper.Map(order);
-        var pending = new PendingOrder();
+        var pending = new PendingOrder(message);
 
         // Registered before sending, as the answer may arrive before SendToTarget returns.
-        _pending[order.Id] = pending;
+        if (!_pending.TryAdd(order.Id, pending))
+        {
+            logger.LogWarning("Order {OrderId}: not sent, the same order is still waiting for its answer", order.Id);
+            return new OrderSubmissionResult(order.Id, OrderSubmissionOutcome.InProgress);
+        }
+
         try
         {
             // QuickFIX/n would also send between connecting and logging on, and the order would be lost.
@@ -71,6 +82,23 @@ public sealed class OrderSubmissionGateway(
         }
     }
 
+    /// <summary>
+    /// Records the sequence number of an order being sent, by which a refusal identifies it. A message
+    /// resent by QuickFIX/n keeps its first number and may belong to an earlier submission of the order.
+    /// </summary>
+    internal void HandleSending(Message message)
+    {
+        var isResent = message.Header.IsSetField(Tags.PossDupFlag) && message.Header.GetBoolean(Tags.PossDupFlag);
+        if (isResent || message.Header.GetString(Tags.MsgType) != MsgType.NEWORDERSINGLE)
+            return;
+
+        if (Guid.TryParseExact(message.GetString(Tags.ClOrdID), "D", out var orderId)
+            && _pending.TryGetValue(orderId, out var pending))
+        {
+            pending.SeqNum = message.Header.GetULong(Tags.MsgSeqNum);
+        }
+    }
+
     /// <summary>Delivers a received ExecutionReport to the order waiting for it.</summary>
     internal void HandleExecutionReport(ExecutionReport report)
     {
@@ -91,6 +119,14 @@ public sealed class OrderSubmissionGateway(
             return;
         }
 
+        if (!ExecutionReportMapper.HasTermsOf(report, pending.Message))
+        {
+            logger.LogWarning(
+                "Order {OrderId}: ExecutionReport {Outcome} ignored, its terms are not those of the order waiting",
+                result.OrderId, result.Outcome);
+            return;
+        }
+
         logger.LogInformation(
             "Order {OrderId}: ExecutionReport {Outcome} received after {ElapsedMilliseconds} ms " +
             "(OrderID {FixOrderId}, ExecID {ExecId}, text {Text})",
@@ -101,18 +137,31 @@ public sealed class OrderSubmissionGateway(
 
     /// <summary>
     /// Releases the order identified by a technical refusal, as no ExecutionReport will follow. The
-    /// refusal is not a business rejection, so the result is unknown. Without an identified order,
-    /// the submission ends by timeout.
+    /// refusal is not a business rejection, so the result is unknown, unless it states that the ClOrdID
+    /// belongs to another order. Without an identified order, the submission ends by timeout.
     /// </summary>
     internal void HandleBusinessMessageReject(BusinessMessageReject reject)
     {
-        if (reject.IsSetBusinessRejectRefID()
-            && Guid.TryParseExact(reject.BusinessRejectRefID.Value, "D", out var orderId)
-            && _pending.TryGetValue(orderId, out var pending)
-            && pending.Answer.TrySetResult(Unknown(orderId)))
+        if (!reject.IsSetBusinessRejectRefID()
+            || !Guid.TryParseExact(reject.BusinessRejectRefID.Value, "D", out var orderId)
+            || !_pending.TryGetValue(orderId, out var pending))
         {
-            logger.LogWarning("Order {OrderId}: refused for a technical reason, result unknown", orderId);
+            return;
         }
+
+        if (reject.IsSetRefSeqNum() && reject.RefSeqNum.Value != pending.SeqNum)
+        {
+            logger.LogWarning("Order {OrderId}: refusal ignored, it is about an earlier submission", orderId);
+            return;
+        }
+
+        // Without RefSeqNum, the conflict may be that of an earlier submission.
+        var isConflict = reject.IsSetRefSeqNum() && reject.IsSetText() && reject.Text.Value == IdentityConflictText;
+        var result = isConflict
+            ? new OrderSubmissionResult(orderId, OrderSubmissionOutcome.IdentityConflict)
+            : Unknown(orderId);
+        if (pending.Answer.TrySetResult(result))
+            logger.LogWarning("Order {OrderId}: refused by the counterparty, result {Outcome}", orderId, result.Outcome);
     }
 
     /// <summary>
@@ -133,8 +182,19 @@ public sealed class OrderSubmissionGateway(
     private static string Read(ExecutionReport report, int tag) =>
         report.IsSetField(tag) ? report.GetString(tag) : "(none)";
 
-    private sealed class PendingOrder
+    private sealed class PendingOrder(NewOrderSingle message)
     {
+        private ulong _seqNum;
+
+        public NewOrderSingle Message { get; } = message;
+
+        /// <summary>Set by the sending thread and read by the session thread.</summary>
+        public ulong SeqNum
+        {
+            get => Volatile.Read(ref _seqNum);
+            set => Volatile.Write(ref _seqNum, value);
+        }
+
         public long StartedAt { get; } = Stopwatch.GetTimestamp();
 
         // Continuations must not run on the QuickFIX/n session thread.

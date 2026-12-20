@@ -3,10 +3,14 @@ using OrderGenerator.Domain.Orders;
 
 namespace OrderGenerator.Application.Services;
 
-/// <summary>Creates a new order with a server-generated identifier and submits it for processing.</summary>
+/// <summary>
+/// Creates an order and submits it for processing. The idempotency key, chosen by the client, becomes the
+/// order identifier, so repeating it with the same terms never counts the order twice.
+/// </summary>
 public interface IOrderSubmissionService
 {
     Task<OrderSubmissionResult> SubmitAsync(
+        Guid idempotencyKey,
         Symbol symbol,
         OrderSide side,
         int quantity,

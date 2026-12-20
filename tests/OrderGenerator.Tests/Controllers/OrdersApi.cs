@@ -20,10 +20,18 @@ internal static class OrdersApi
                 services.AddSingleton(gateway)))
             .CreateClient();
 
-    public static Task<HttpResponseMessage> PostJsonAsync(HttpClient client, string json)
+    /// <summary>Posts a new order, with a new Idempotency-Key.</summary>
+    public static Task<HttpResponseMessage> PostJsonAsync(HttpClient client, string json) =>
+        PostJsonAsync(client, json, Guid.NewGuid().ToString());
+
+    /// <summary>Each key is sent as one Idempotency-Key header; none, without the header.</summary>
+    public static Task<HttpResponseMessage> PostJsonAsync(HttpClient client, string json, params string[] keys)
     {
         var content = new StringContent(json, Encoding.UTF8);
         content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
-        return client.PostAsync(Route, content);
+        var request = new HttpRequestMessage(HttpMethod.Post, Route) { Content = content };
+        if (keys.Length > 0)
+            request.Headers.TryAddWithoutValidation("Idempotency-Key", keys);
+        return client.SendAsync(request);
     }
 }

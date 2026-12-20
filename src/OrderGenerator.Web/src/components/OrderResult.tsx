@@ -1,15 +1,14 @@
-import type { SubmitOrderResult } from '../api/orders'
+import { useEffect, useRef } from 'react'
 import { describeOrder } from '../format'
-import type { CreateOrderRequest, RejectionReason } from '../types/orders'
-
-export interface Submission {
-  order: CreateOrderRequest
-  result: SubmitOrderResult
-}
+import { isUnresolved, type FailedResend, type Submission } from '../submission'
+import type { RejectionReason } from '../types/orders'
 
 interface OrderResultProps {
   submitting: boolean
+  /** The submission shown is being sent again. */
+  resending?: boolean
   submission: Submission | null
+  onResend?: (submission: Submission) => void
 }
 
 type Tone = 'success' | 'danger' | 'warning' | 'neutral'
@@ -28,9 +27,18 @@ const REJECTION_TEXTS: Record<RejectionReason, string> = {
   Other: 'O motivo não foi informado.',
 }
 
-const DO_NOT_RESEND = 'Não reenvie a ordem sem antes confirmar se ela foi processada.'
+const HOW_TO_RESEND =
+  'Use “Reenviar com segurança” para repetir esta ordem sem risco de duplicá-la. ' +
+  '“Enviar ordem” sem alterar os dados também a repete. ' +
+  'Alterar os dados cria uma nova ordem; a anterior pode ter sido processada.'
 
-function toView({ result }: Submission): View {
+const FAILED_RESEND_TEXTS: Record<FailedResend, string> = {
+  unavailable: 'O reenvio não foi feito: o serviço de ordens está indisponível. Tente novamente mais tarde.',
+  inProgress: 'A ordem ainda está sendo processada. Aguarde um pouco e reenvie.',
+  validation: 'O reenvio foi recusado por dados inválidos e não foi processado.',
+}
+
+function toView({ key, result }: Submission): View {
   switch (result.kind) {
     case 'accepted':
       return {
@@ -66,37 +74,65 @@ function toView({ result }: Submission): View {
         text: 'O serviço de ordens está indisponível e a ordem não foi enviada. Tente novamente mais tarde.',
         showOrder: true,
       }
+    case 'conflict':
+      return {
+        tone: 'danger',
+        label: 'Ordem não processada',
+        text: 'O identificador pertence a outra ordem; esta não foi processada.',
+        showOrder: true,
+      }
+    case 'inProgress':
+      return {
+        tone: 'warning',
+        label: 'Em processamento',
+        text: `Esta ordem já foi enviada e ainda está sendo processada. ${HOW_TO_RESEND}`,
+        orderId: key,
+        showOrder: true,
+      }
     case 'unknown':
       return {
         tone: 'warning',
         label: 'Resultado desconhecido',
-        text: `Não houve confirmação a tempo. A ordem pode ter sido processada. ${DO_NOT_RESEND}`,
-        orderId: result.orderId,
+        text: `Não houve confirmação do resultado. A ordem pode ter sido processada. ${HOW_TO_RESEND}`,
+        orderId: key,
         showOrder: true,
       }
     case 'failure':
       return {
         tone: 'danger',
         label: 'Falha técnica',
-        text: `Ocorreu uma falha técnica e não é possível confirmar o resultado. ${DO_NOT_RESEND}`,
+        text: `Ocorreu uma falha técnica e não é possível confirmar o resultado. ${HOW_TO_RESEND}`,
+        orderId: key,
         showOrder: true,
       }
     case 'network':
       return {
         tone: 'danger',
         label: 'Falha de comunicação',
-        text: `Não foi possível obter resposta do servidor e não é possível confirmar o resultado. ${DO_NOT_RESEND}`,
+        text: `Não foi possível obter resposta do servidor e não é possível confirmar o resultado. ${HOW_TO_RESEND}`,
+        orderId: key,
         showOrder: true,
       }
   }
 }
 
-export function OrderResult({ submitting, submission }: OrderResultProps) {
+export function OrderResult({ submitting, resending = false, submission, onResend }: OrderResultProps) {
   const view = submission ? toView(submission) : null
+  const canResend = !submitting && submission !== null && isUnresolved(submission.result)
+
+  // The resend button disappears with the answer; keyboard focus goes to the result instead of being lost.
+  const title = useRef<HTMLHeadingElement>(null)
+  const wasResending = useRef(false)
+  useEffect(() => {
+    if (wasResending.current && !resending && !canResend && document.activeElement === document.body) {
+      title.current?.focus()
+    }
+    wasResending.current = resending
+  }, [resending, canResend])
 
   return (
     <section className="result" aria-labelledby="result-title">
-      <h2 id="result-title">Resultado</h2>
+      <h2 id="result-title" ref={title} tabIndex={-1}>Resultado</h2>
       {/* Always rendered so screen readers announce every change. */}
       <div aria-live="polite" aria-atomic="true">
         {submitting && <p className="result-pending">Enviando ordem…</p>}
@@ -127,9 +163,31 @@ export function OrderResult({ submitting, submission }: OrderResultProps) {
                 </>
               )}
             </dl>
+            {resending ? (
+              <p className="resend-status">Reenviando a mesma ordem…</p>
+            ) : (
+              submission.failedResend && (
+                <p className="resend-status">{FAILED_RESEND_TEXTS[submission.failedResend]}</p>
+              )
+            )}
           </div>
         )}
       </div>
+      {canResend && (
+        // aria-disabled instead of disabled, which would drop the keyboard focus while resending.
+        <button
+          type="button"
+          className="resend"
+          aria-disabled={resending}
+          onClick={() => {
+            if (!resending) {
+              onResend?.(submission)
+            }
+          }}
+        >
+          Reenviar com segurança
+        </button>
+      )}
     </section>
   )
 }

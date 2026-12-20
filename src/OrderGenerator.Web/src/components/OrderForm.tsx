@@ -12,12 +12,17 @@ import { filterQuantityInput, maskPriceInput, parsePastedPrice, type InputResult
 
 interface OrderFormProps {
   submitting: boolean
+  /** Blocks the form without presenting its order as the one being sent. */
+  resending?: boolean
   /** Fields the API reported as invalid on the last attempt. */
   serverInvalidFields: readonly OrderField[]
+  /** Called when the value of a field changes. */
+  onEdit?: () => void
   onSubmit: (request: CreateOrderRequest) => void
 }
 
-export function OrderForm({ submitting, serverInvalidFields, onSubmit }: OrderFormProps) {
+export function OrderForm({ submitting, resending = false, serverInvalidFields, onEdit, onSubmit }: OrderFormProps) {
+  const blocked = submitting || resending
   const [values, setValues] = useState<OrderFormValues>(EMPTY_FORM)
   const [errors, setErrors] = useState<FieldErrors>({})
   const [editedSinceSubmit, setEditedSinceSubmit] = useState<readonly OrderField[]>([])
@@ -30,6 +35,9 @@ export function OrderForm({ submitting, serverInvalidFields, onSubmit }: OrderFo
     setValues((current) => ({ ...current, [field]: value }))
     setErrors((current) => ({ ...current, [field]: undefined }))
     setEditedSinceSubmit((current) => (current.includes(field) ? current : [...current, field]))
+    if (value !== values[field]) {
+      onEdit?.()
+    }
   }
 
   /** Applies a filtered input; a rejected change keeps the previous value and explains why. */
@@ -48,7 +56,7 @@ export function OrderForm({ submitting, serverInvalidFields, onSubmit }: OrderFo
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (submitting) {
+    if (blocked) {
       return
     }
 
@@ -71,7 +79,7 @@ export function OrderForm({ submitting, serverInvalidFields, onSubmit }: OrderFo
     [hint, errorFor(field) ? errorId(field) : undefined].filter(Boolean).join(' ') || undefined
 
   return (
-    <form className="order-form" onSubmit={handleSubmit} noValidate aria-busy={submitting}>
+    <form className="order-form" onSubmit={handleSubmit} noValidate aria-busy={blocked}>
       <div className="field">
         <label htmlFor={fieldId('symbol')}>Símbolo</label>
         <select
@@ -83,7 +91,7 @@ export function OrderForm({ submitting, serverInvalidFields, onSubmit }: OrderFo
           aria-required="true"
           aria-invalid={errorFor('symbol') ? true : undefined}
           aria-describedby={describedBy('symbol')}
-          disabled={submitting}
+          disabled={blocked}
         >
           <option value="">Selecione</option>
           {SYMBOLS.map((symbol) => (
@@ -108,7 +116,7 @@ export function OrderForm({ submitting, serverInvalidFields, onSubmit }: OrderFo
                 checked={values.side === side}
                 onChange={() => update('side', side)}
                 aria-required="true"
-                disabled={submitting}
+                disabled={blocked}
               />
               {SIDE_LABELS[side]}
             </label>
@@ -129,7 +137,7 @@ export function OrderForm({ submitting, serverInvalidFields, onSubmit }: OrderFo
           aria-required="true"
           aria-invalid={errorFor('quantity') ? true : undefined}
           aria-describedby={describedBy('quantity', 'quantity-hint')}
-          disabled={submitting}
+          disabled={blocked}
         />
         <p id="quantity-hint" className="hint">
           Somente números inteiros, de 1 a 99.999.
@@ -151,7 +159,7 @@ export function OrderForm({ submitting, serverInvalidFields, onSubmit }: OrderFo
           aria-required="true"
           aria-invalid={errorFor('price') ? true : undefined}
           aria-describedby={describedBy('price', 'price-hint')}
-          disabled={submitting}
+          disabled={blocked}
         />
         <p id="price-hint" className="hint">
           Digite apenas números; a vírgula é inserida automaticamente. De 0,01 a 999,99.
@@ -159,7 +167,7 @@ export function OrderForm({ submitting, serverInvalidFields, onSubmit }: OrderFo
         <FieldError field="price" message={errorFor('price')} />
       </div>
 
-      <button type="submit" className="submit" disabled={submitting}>
+      <button type="submit" className="submit" disabled={blocked}>
         {submitting ? 'Enviando…' : 'Enviar ordem'}
       </button>
     </form>
