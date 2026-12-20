@@ -9,13 +9,14 @@ public sealed class OrderSubmissionService(IOrderSubmissionGateway gateway, ILog
     : IOrderSubmissionService
 {
     public async Task<OrderSubmissionResult> SubmitAsync(
+        Guid idempotencyKey,
         Symbol symbol,
         OrderSide side,
         int quantity,
         decimal price,
         CancellationToken cancellationToken)
     {
-        var order = new Order(Guid.NewGuid(), symbol, side, quantity, price);
+        var order = new Order(idempotencyKey, symbol, side, quantity, price);
         logger.LogInformation(
             "Order {OrderId}: received ({Side} {Quantity} {Symbol} at {Price})",
             order.Id, side, quantity, symbol, price);

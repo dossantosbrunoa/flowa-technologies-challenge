@@ -13,6 +13,7 @@ public class OrdersControllerTests(OrderGeneratorFactory factory)
     private const string QuantityRange = "Quantity must be an integer between 1 and 99999.";
     private const string PriceRange = "Price must be between 0.01 and 999.99.";
     private const string PricePrecision = "Price must be a multiple of 0.01.";
+    private const string KeyInvalid = "Idempotency-Key must be a single non-zero UUID with hyphens and without quotes.";
     private const string BodyRequired = "The request body is required.";
     private const string BodyInvalid = "The request body is invalid.";
 
@@ -132,6 +133,9 @@ public class OrdersControllerTests(OrderGeneratorFactory factory)
         var body = await ReadJsonAsync(response);
         Assert.Equal(503, body.GetProperty("status").GetInt32());
         Assert.Equal("Order service unavailable", body.GetProperty("title").GetString());
+        Assert.Equal(
+            "This submission was not sent because the order service is unavailable.",
+            body.GetProperty("detail").GetString());
         Assert.False(body.TryGetProperty("orderId", out _));
     }
 
@@ -148,7 +152,125 @@ public class OrdersControllerTests(OrderGeneratorFactory factory)
         var body = await ReadJsonAsync(response);
         Assert.Equal(504, body.GetProperty("status").GetInt32());
         Assert.Equal("Order result unknown", body.GetProperty("title").GetString());
+        Assert.Equal(
+            "No confirmation was received. The order may or may not have been processed. To resend it safely, " +
+            "repeat the same request with the same Idempotency-Key.",
+            body.GetProperty("detail").GetString());
         Assert.Equal(Assert.Single(gateway.Received).Id, body.GetProperty("orderId").GetGuid());
+    }
+
+    [Theory]
+    [InlineData(OrderSubmissionOutcome.InProgress, 409, "Submission in progress", "SubmissionInProgress",
+        "A request with the same Idempotency-Key is still being processed. This one was not sent; repeat it later.")]
+    [InlineData(OrderSubmissionOutcome.IdentityConflict, 422, "Idempotency-Key already used", "IdempotencyKeyReused",
+        "The Idempotency-Key belongs to an order with other data. This order was not processed.")]
+    public async Task GivenKeyInConflict_WhenPosting_ThenReturnsProblemWithCode(
+        OrderSubmissionOutcome outcome, int expectedStatus, string expectedTitle, string expectedCode, string expectedDetail)
+    {
+        using var client = OrdersApi.CreateClient(factory, new FakeOrderSubmissionGateway(outcome));
+
+        using var response = await OrdersApi.PostJsonAsync(client, OrdersApi.ValidBody, Guid.NewGuid().ToString());
+
+        Assert.Equal(expectedStatus, (int)response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        var body = await ReadJsonAsync(response);
+        Assert.Equal(expectedStatus, body.GetProperty("status").GetInt32());
+        Assert.Equal(expectedTitle, body.GetProperty("title").GetString());
+        Assert.Equal(expectedDetail, body.GetProperty("detail").GetString());
+        Assert.Equal(expectedCode, body.GetProperty("code").GetString());
+        Assert.False(body.TryGetProperty("orderId", out _));
+    }
+
+    [Theory]
+    [InlineData("3f2b8c1e-5d4a-4e6f-9a7b-0c1d2e3f4a5b")]
+    [InlineData("3F2B8C1E-5D4A-4E6F-9A7B-0C1D2E3F4A5B")]
+    public async Task GivenIdempotencyKey_WhenPostingTwice_ThenBothSubmissionsUseItAsTheOrderId(string key)
+    {
+        var gateway = new FakeOrderSubmissionGateway(OrderSubmissionOutcome.Accepted);
+        using var client = OrdersApi.CreateClient(factory, gateway);
+
+        using var first = await OrdersApi.PostJsonAsync(client, OrdersApi.ValidBody, key);
+        using var second = await OrdersApi.PostJsonAsync(client, OrdersApi.ValidBody, key);
+
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+        Assert.Equal(Guid.Parse(key), (await ReadJsonAsync(first)).GetProperty("orderId").GetGuid());
+        Assert.Equal([Guid.Parse(key), Guid.Parse(key)], gateway.Received.Select(order => order.Id));
+    }
+
+    [Fact]
+    public async Task GivenNoIdempotencyKey_WhenPosting_ThenReturns400AndDoesNotSubmit()
+    {
+        var gateway = new FakeOrderSubmissionGateway(OrderSubmissionOutcome.Accepted);
+        using var client = OrdersApi.CreateClient(factory, gateway);
+
+        using var response = await OrdersApi.PostJsonAsync(client, OrdersApi.ValidBody, keys: []);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        var errors = (await ReadJsonAsync(response)).GetProperty("errors");
+        Assert.Single(errors.EnumerateObject());
+        Assert.Equal(["Idempotency-Key is required."], Messages(errors, "Idempotency-Key"));
+        Assert.Empty(gateway.Received);
+    }
+
+    [Fact]
+    public async Task GivenNoIdempotencyKeyAndEmptyObject_WhenPosting_ThenReturnsEveryError()
+    {
+        var gateway = new FakeOrderSubmissionGateway(OrderSubmissionOutcome.Accepted);
+        using var client = OrdersApi.CreateClient(factory, gateway);
+
+        using var response = await OrdersApi.PostJsonAsync(client, "{}", keys: []);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var errors = (await ReadJsonAsync(response)).GetProperty("errors");
+        Assert.Equal(
+            ["Idempotency-Key", "price", "quantity", "side", "symbol"],
+            errors.EnumerateObject().Select(error => error.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(["Idempotency-Key is required."], Messages(errors, "Idempotency-Key"));
+        Assert.Empty(gateway.Received);
+    }
+
+    [Theory]
+    [InlineData("order-1")]
+    [InlineData("00000000-0000-0000-0000-000000000000")]
+    [InlineData("3f2b8c1e5d4a4e6f9a7b0c1d2e3f4a5b")]
+    [InlineData("{3f2b8c1e-5d4a-4e6f-9a7b-0c1d2e3f4a5b}")]
+    [InlineData("\"3f2b8c1e-5d4a-4e6f-9a7b-0c1d2e3f4a5b\"")]
+    [InlineData("0x2b8c1e-5d4a-4e6f-9a7b-0c1d2e3f4a5b")]
+    [InlineData("3f2b8c1e-5d4a-4e6f-9a7b-0c1d2e3f4a5b, 3f2b8c1e-5d4a-4e6f-9a7b-0c1d2e3f4a5b")]
+    [InlineData("3f2b8c1e-5d4a-4e6f-9a7b-0c1d2e3f4a5b", "3f2b8c1e-5d4a-4e6f-9a7b-0c1d2e3f4a5b")]
+    public async Task GivenInvalidIdempotencyKey_WhenPosting_ThenReturns400AndDoesNotSubmit(params string[] keys)
+    {
+        var gateway = new FakeOrderSubmissionGateway(OrderSubmissionOutcome.Accepted);
+        using var client = OrdersApi.CreateClient(factory, gateway);
+
+        using var response = await OrdersApi.PostJsonAsync(client, OrdersApi.ValidBody, keys);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        var errors = (await ReadJsonAsync(response)).GetProperty("errors");
+        Assert.Equal("Idempotency-Key", Assert.Single(errors.EnumerateObject()).Name);
+        Assert.Equal([KeyInvalid], Messages(errors, "Idempotency-Key"));
+        Assert.Empty(gateway.Received);
+    }
+
+    [Theory]
+    [InlineData("""{"symbol":"PETR4","side":"Buy","quantity":0,"price":10.00}""", "quantity", QuantityRange)]
+    [InlineData("""{"symbol":"ABCD3","side":"Buy","quantity":1,"price":10.00}""", "symbol", "Symbol has an invalid value.")]
+    public async Task GivenInvalidKeyAndBody_WhenPosting_ThenReturnsBothErrors(
+        string json, string expectedErrorKey, string expectedMessage)
+    {
+        var gateway = new FakeOrderSubmissionGateway(OrderSubmissionOutcome.Accepted);
+        using var client = OrdersApi.CreateClient(factory, gateway);
+
+        using var response = await OrdersApi.PostJsonAsync(client, json, "order-1");
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var errors = (await ReadJsonAsync(response)).GetProperty("errors");
+        Assert.Equal(2, errors.EnumerateObject().Count());
+        Assert.Equal([KeyInvalid], Messages(errors, "Idempotency-Key"));
+        Assert.Equal([expectedMessage], Messages(errors, expectedErrorKey));
+        Assert.Empty(gateway.Received);
     }
 
     [Fact]
@@ -291,7 +413,12 @@ public class OrdersControllerTests(OrderGeneratorFactory factory)
         var gateway = new FakeOrderSubmissionGateway(OrderSubmissionOutcome.Accepted);
         using var client = OrdersApi.CreateClient(factory, gateway);
 
-        using var response = await client.PostAsync(OrdersApi.Route, new StringContent(OrdersApi.ValidBody));
+        var request = new HttpRequestMessage(HttpMethod.Post, OrdersApi.Route)
+        {
+            Content = new StringContent(OrdersApi.ValidBody),
+            Headers = { { "Idempotency-Key", Guid.NewGuid().ToString() } },
+        };
+        using var response = await client.SendAsync(request);
 
         Assert.Equal(HttpStatusCode.UnsupportedMediaType, response.StatusCode);
         Assert.Empty(gateway.Received);

@@ -11,7 +11,7 @@ internal static class FixMessages
 {
     private static readonly DataDictionary Dictionary = new(FixSessionSettingsFactory.DataDictionaryPath);
 
-    /// <summary>An ExecutionReport for an order of 100 PETR4; by default, an acceptance.</summary>
+    /// <summary>An ExecutionReport for a buy of 100 PETR4 at 35.50; by default, an acceptance.</summary>
     public static ExecutionReport Report(
         string clOrdId, char execType = ExecType.NEW, char ordStatus = OrdStatus.NEW, int? ordRejReason = null)
     {
@@ -19,6 +19,8 @@ internal static class FixMessages
             new Symbol("PETR4"), new Side(Side.BUY), new LeavesQty(100m), new CumQty(0m), new AvgPx(0m))
         {
             ClOrdID = new ClOrdID(clOrdId),
+            OrderQty = new OrderQty(100m),
+            Price = new Price(35.50m),
         };
         if (ordRejReason != null)
             report.OrdRejReason = new OrdRejReason(ordRejReason.Value);
@@ -26,12 +28,16 @@ internal static class FixMessages
     }
 
     /// <summary>A technical refusal of an order, as sent by the OrderAccumulator or by QuickFIX/n.</summary>
-    public static BusinessMessageReject Refusal(string? orderId)
+    public static BusinessMessageReject Refusal(string? orderId, ulong? refSeqNum = null, string? text = null)
     {
         var reject = new BusinessMessageReject(
             new RefMsgType(MsgType.NEWORDERSINGLE), new BusinessRejectReason(BusinessRejectReason.OTHER));
         if (orderId is not null)
             reject.BusinessRejectRefID = new BusinessRejectRefID(orderId);
+        if (refSeqNum is not null)
+            reject.RefSeqNum = new RefSeqNum(refSeqNum.Value);
+        if (text is not null)
+            reject.Text = new Text(text);
         return reject;
     }
 

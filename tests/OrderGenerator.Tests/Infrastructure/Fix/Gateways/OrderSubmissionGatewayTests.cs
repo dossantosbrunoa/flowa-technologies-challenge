@@ -13,6 +13,9 @@ namespace OrderGenerator.Tests.Infrastructure.Fix.Gateways;
 
 public class OrderSubmissionGatewayTests : IDisposable
 {
+    private const string ConflictText = "ClOrdID already used by an order with other terms.";
+    private const string FailureText = "The order could not be processed.";
+
     private readonly TemporaryDirectory _stores = new();
     private readonly FixSessionOptions _options = new()
     {
@@ -170,6 +173,152 @@ public class OrderSubmissionGatewayTests : IDisposable
         Assert.Equal(
             orders.Select((_, i) => i % 2 == 0 ? OrderSubmissionOutcome.Accepted : OrderSubmissionOutcome.Rejected), outcomes);
     }
+
+    [Fact]
+    public async Task GivenOrderWaiting_WhenSubmittingItAgain_ThenOnlyTheFirstIsSentAndGetsTheAnswer()
+    {
+        await LogOnAsync();
+        var order = NewOrder();
+        var first = SubmitAsync(order, CancellationToken.None);
+        Assert.True(await WaitUntilAsync(() => !_acceptor.OrdersReceived.IsEmpty));
+
+        Assert.Equal(OrderSubmissionOutcome.InProgress, await SubmitAsync(order, CancellationToken.None));
+        // The refused submission must not have released the first one.
+        Assert.Equal(OrderSubmissionOutcome.InProgress, await SubmitAsync(order, CancellationToken.None));
+        _acceptor.Send(FixMessages.Report(order.Id.ToString()));
+
+        Assert.Equal(OrderSubmissionOutcome.Accepted, await first);
+        Assert.Single(_acceptor.OrdersReceived);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GivenUnknownResult_WhenSubmittingTheOrderAgain_ThenItIsSentAsANewMessageAndAnswered(bool byTimeout)
+    {
+        await LogOnAsync();
+        var order = NewOrder();
+        await SubmitWithoutAnswerAsync(order, byTimeout);
+        _acceptor.OnOrder = received => _acceptor.Send(FixMessages.Report(received.ClOrdID.Value));
+
+        Assert.Equal(OrderSubmissionOutcome.Accepted, await SubmitAsync(order, CancellationToken.None));
+
+        var received = _acceptor.OrdersReceived.ToArray();
+        Assert.Equal(2, received.Length);
+        Assert.Equal(received[0].ClOrdID.Value, received[1].ClOrdID.Value);
+        Assert.True(SeqNumOf(received[1]) > SeqNumOf(received[0]));
+        Assert.False(received[1].Header.IsSetField(Tags.PossDupFlag));
+    }
+
+    [Fact]
+    public async Task GivenSessionUnavailable_WhenItReturns_ThenTheSameOrderCanBeSent()
+    {
+        var order = NewOrder();
+        Assert.Equal(OrderSubmissionOutcome.Unavailable, await SubmitAsync(order, CancellationToken.None));
+        _acceptor.OnOrder = received => _acceptor.Send(FixMessages.Report(received.ClOrdID.Value));
+        await LogOnAsync();
+
+        Assert.Equal(OrderSubmissionOutcome.Accepted, await SubmitAsync(order, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task GivenSessionLostWhileWaiting_WhenSubmittingTheOrderAgain_ThenItIsNoLongerInProgress()
+    {
+        await LogOnAsync();
+        var order = NewOrder();
+        var submission = SubmitAsync(order, CancellationToken.None);
+        Assert.True(await WaitUntilAsync(() => !_acceptor.OrdersReceived.IsEmpty));
+        _acceptor.Stop();
+        Assert.Equal(OrderSubmissionOutcome.Unknown, await submission.WaitAsync(TimeSpan.FromSeconds(15)));
+        Assert.True(await WaitUntilAsync(() => !IsLoggedOn(_options)));
+
+        Assert.Equal(OrderSubmissionOutcome.Unavailable, await SubmitAsync(order, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task GivenReportWithOtherTerms_WhenWaiting_ThenItIsIgnoredAndTheRightOneAnswers()
+    {
+        _acceptor.OnOrder = received =>
+        {
+            var late = FixMessages.Report(received.ClOrdID.Value);
+            late.OrderQty = new OrderQty(200m);
+            _acceptor.Send(late);
+            _acceptor.Send(FixMessages.Report(received.ClOrdID.Value, ExecType.REJECTED, OrdStatus.REJECTED));
+        };
+        await LogOnAsync();
+
+        Assert.Equal(OrderSubmissionOutcome.Rejected, await SubmitAsync(NewOrder(), CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData(true, ConflictText, OrderSubmissionOutcome.IdentityConflict)]
+    [InlineData(true, FailureText, OrderSubmissionOutcome.Unknown)]
+    [InlineData(true, null, OrderSubmissionOutcome.Unknown)]
+    [InlineData(false, ConflictText, OrderSubmissionOutcome.Unknown)]
+    public async Task GivenRefusalOfThisSubmission_WhenWaiting_ThenOnlyAProvenConflictIsReported(
+        bool withRefSeqNum, string? text, OrderSubmissionOutcome expected)
+    {
+        _acceptor.OnOrder = received => _acceptor.Send(FixMessages.Refusal(
+            received.ClOrdID.Value, withRefSeqNum ? SeqNumOf(received) : null, text));
+        await LogOnAsync();
+
+        var submission = SubmitAsync(NewOrder(), CancellationToken.None);
+
+        Assert.Equal(expected, await submission.WaitAsync(TimeSpan.FromSeconds(10)));
+    }
+
+    [Theory]
+    [InlineData(ConflictText)]
+    [InlineData(FailureText)]
+    public async Task GivenRefusalOfAnEarlierSubmission_WhenWaitingAgain_ThenItIsIgnored(string text)
+    {
+        await LogOnAsync();
+        var order = NewOrder();
+        await SubmitWithoutAnswerAsync(order);
+        var earlier = SeqNumOf(Assert.Single(_acceptor.OrdersReceived));
+        _acceptor.OnOrder = received =>
+        {
+            _acceptor.Send(FixMessages.Refusal(received.ClOrdID.Value, earlier, text));
+            _acceptor.Send(FixMessages.Report(received.ClOrdID.Value));
+        };
+
+        Assert.Equal(OrderSubmissionOutcome.Accepted, await SubmitAsync(order, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task GivenEarlierSubmissionResentByTheProtocol_WhenRefused_ThenTheCurrentOneKeepsItsSequenceNumber()
+    {
+        await LogOnAsync();
+        var order = NewOrder();
+        await SubmitWithoutAnswerAsync(order);
+        var earlier = SeqNumOf(Assert.Single(_acceptor.OrdersReceived));
+        _acceptor.OnOrder = received =>
+        {
+            // The generator handles these in order, so the order is resent before the refusals arrive.
+            _acceptor.Send(new QuickFix.FIX44.ResendRequest(new BeginSeqNo(earlier), new EndSeqNo(earlier)));
+            _acceptor.Send(FixMessages.Refusal(received.ClOrdID.Value, earlier, FailureText));
+            _acceptor.Send(FixMessages.Refusal(received.ClOrdID.Value, SeqNumOf(received), ConflictText));
+        };
+
+        Assert.Equal(OrderSubmissionOutcome.IdentityConflict, await SubmitAsync(order, CancellationToken.None));
+    }
+
+    /// <summary>Submits an order that the counterparty receives and does not answer.</summary>
+    private async Task SubmitWithoutAnswerAsync(Order order, bool byTimeout = false)
+    {
+        using var cancellation = new CancellationTokenSource();
+        if (byTimeout)
+            _options.OrderResponseTimeoutSeconds = 1;
+        var submission = SubmitAsync(order, cancellation.Token);
+        Assert.True(await WaitUntilAsync(() => !_acceptor.OrdersReceived.IsEmpty));
+        if (!byTimeout)
+            cancellation.Cancel();
+
+        Assert.Equal(OrderSubmissionOutcome.Unknown, await submission);
+        _options.OrderResponseTimeoutSeconds = 20;
+    }
+
+    private static ulong SeqNumOf(QuickFix.FIX44.NewOrderSingle order) => order.Header.GetULong(Tags.MsgSeqNum);
 
     private async Task<OrderSubmissionOutcome> SubmitAsync(Order order, CancellationToken cancellationToken)
     {

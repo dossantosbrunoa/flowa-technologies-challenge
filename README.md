@@ -11,8 +11,8 @@ A ordem sai do formulário, é enviada ao OrderAccumulator como **NewOrderSingle
 **Regra financeira:** a exposição de cada símbolo é a soma de preço × quantidade das compras aceitas menos a das vendas aceitas. O limite é de R$ 100.000.000 por símbolo, em valor absoluto: uma ordem que levaria a exposição além dele é rejeitada e não é contabilizada; atingir exatamente o limite é permitido. A quantidade de uma ordem aceita é contabilizada por inteiro (ver `docs/ARCHITECTURE.md`).
 
 
-- OrderGenerator: aplicação ASP.NET Core que expõe `GET /health` (retorna `Healthy`) e `POST /api/orders`, que valida a ordem, envia-a ao OrderAccumulator via FIX e aguarda a resposta por até 10 s.
-- OrderGenerator.Web: frontend React com formulário de nova ordem que consome `POST /api/orders` e apresenta o resultado (aceita, rejeitada com o motivo, dados inválidos, indisponível, resultado desconhecido ou falha).
+- OrderGenerator: aplicação ASP.NET Core que expõe `GET /health` (retorna `Healthy`) e `POST /api/orders`, que valida a ordem, identificada por uma chave do cliente (`Idempotency-Key`), envia-a ao OrderAccumulator via FIX e aguarda a resposta por até 10 s.
+- OrderGenerator.Web: frontend React com formulário de nova ordem que consome `POST /api/orders` e apresenta o resultado (aceita, rejeitada com o motivo, dados inválidos, indisponível, resultado desconhecido ou falha). Quando não se sabe o resultado, permite reenviar a mesma ordem sem risco de duplicá-la.
 - Documentação da API com OpenAPI e Swagger UI (somente em Development).
 - OrderAccumulator: Worker Service que aceita a sessão FIX (acceptor), avalia cada NewOrderSingle e responde com um ExecutionReport `New` ou `Rejected`. Ordens com símbolo, lado, tipo, quantidade ou preço não suportados são sempre rejeitadas.
 - Persistência: o OrderAccumulator grava em PostgreSQL as ordens avaliadas e a exposição de cada símbolo, na mesma transação. Os dados são mantidos quando as aplicações reiniciam.
@@ -74,9 +74,9 @@ npm test
 npm run build
 ```
 
-Os testes da sessão FIX sobem uma contraparte QuickFIX/n dentro do próprio projeto de teste, em portas livres e com intervalos de 1 s, e cobrem Logon, Heartbeat, reconexão, inicialização sem contraparte e Logout no encerramento; a validação da seção `Fix` também é testada nas duas aplicações. Também cobrem o mapeamento das mensagens, validadas contra o dicionário FIX 4.4, e os resultados do envio (aceita, rejeitada, sem sessão, sem resposta, queda da sessão). Os testes de integração executam as duas aplicações no mesmo processo, de `POST /api/orders` até o banco e a resposta do OrderAccumulator. Também simulam quedas antes e depois de a ordem ser gravada, perda da conexão antes da resposta e reinício de cada aplicação, e verificam o reenvio das mensagens e a exposição. Os testes com banco cobrem migrations, constraints, atomicidade, ordens concorrentes perto do limite e ordens repetidas. Os testes HTTP do OrderGenerator removem o initiator FIX, para não tentar conectar em `127.0.0.1:9878`.
+Os testes da sessão FIX sobem uma contraparte QuickFIX/n dentro do próprio projeto de teste, em portas livres e com intervalos de 1 s, e cobrem Logon, Heartbeat, reconexão, inicialização sem contraparte e Logout no encerramento; a validação da seção `Fix` também é testada nas duas aplicações. Também cobrem o mapeamento das mensagens, validadas contra o dicionário FIX 4.4, e os resultados do envio (aceita, rejeitada, sem sessão, sem resposta, queda da sessão). Os testes de integração executam as duas aplicações no mesmo processo, de `POST /api/orders` até o banco e a resposta do OrderAccumulator. Também simulam quedas antes e depois de a ordem ser gravada, perda da conexão antes da resposta e reinício de cada aplicação, e verificam o reenvio das mensagens e a exposição. O reenvio da mesma ordem com a mesma chave é testado após resposta perdida, falha antes da gravação e reinício do OrderGenerator, junto com o reenvio do protocolo, em requisições simultâneas e com outros dados, sempre conferindo que ela é contabilizada uma vez. Os testes com banco cobrem migrations, constraints, atomicidade, ordens concorrentes perto do limite e ordens repetidas. Os testes HTTP do OrderGenerator removem o initiator FIX, para não tentar conectar em `127.0.0.1:9878`.
 
-Os testes do frontend ficam em `src/OrderGenerator.Web/tests/` (estrutura espelhando `src/`) e cobrem as regras de validação e máscaras, o cliente da API (com `fetch` simulado) e os componentes e estados da tela. O `npm test` executa `scripts/test.mjs`, que inicia o Vitest com a letra da unidade em maiúsculo: no Windows, um terminal aberto em `c:\...` faria o Vitest carregar duas cópias do seu runner e todas as suítes falhariam.
+Os testes do frontend ficam em `src/OrderGenerator.Web/tests/` (estrutura espelhando `src/`) e cobrem as regras de validação e máscaras, o cliente da API (com `fetch` simulado), os componentes e estados da tela, e quando a chave da ordem é trocada ou repetida. O `npm test` executa `scripts/test.mjs`, que inicia o Vitest com a letra da unidade em maiúsculo: no Windows, um terminal aberto em `c:\...` faria o Vitest carregar duas cópias do seu runner e todas as suítes falhariam.
 
 ## Execução
 
@@ -120,12 +120,21 @@ Os demais resultados podem ser vistos na página agindo sobre o OrderAccumulator
 
 Resultado desconhecido não é rejeição: ao voltar, o OrderAccumulator processa a ordem, e ela passa a contar na exposição se for aceita.
 
+#### Reenviar uma ordem com segurança
+
+1. `docker compose pause orderaccumulator`
+2. Logo após o comando, envie uma ordem pela página: resultado desconhecido após 10 s.
+3. `docker compose unpause orderaccumulator`
+4. Clique em "Reenviar com segurança": a página mostra a decisão, com o mesmo ID da ordem, contabilizada uma única vez.
+
+O reenvio repete a chave e os dados originais, mesmo que o formulário tenha sido alterado.
+
 #### Recuperação após falhas
 
 Para ver uma ordem ser recuperada depois de o processo ser morto:
 
 1. `docker compose pause orderaccumulator`
-2. Envie uma ordem pela página: resultado desconhecido após 10 s.
+2. Logo após o comando, envie uma ordem pela página: resultado desconhecido após 10 s.
 3. `docker compose kill orderaccumulator` e `docker compose start orderaccumulator`
 
 Sem nenhuma ação na página, o OrderAccumulator pede as mensagens que faltaram, e a ordem é reenviada, processada e contabilizada uma vez. Nos logs (`docker compose logs ordergenerator orderaccumulator`), ela aparece com `decision` no OrderAccumulator e `ExecutionReport ... ignored` no OrderGenerator: a resposta chegou, mas a requisição da página já tinha terminado.
@@ -205,20 +214,38 @@ Na execução individual, apague `src/OrderGenerator/fix-store` e `src/OrderAccu
 
 ### API de ordens
 
+Cada ordem precisa de um UUID novo no cabeçalho `Idempotency-Key`. Em Bash:
+
 ```bash
+KEY=$(uuidgen)   # no Git Bash: KEY=$(powershell -c "[guid]::NewGuid().ToString()")
 curl -X POST http://localhost:5077/api/orders \
   -H "Content-Type: application/json" \
+  -H "Idempotency-Key: $KEY" \
   -d '{"symbol":"PETR4","side":"Buy","quantity":1000,"price":35.50}'
 ```
+
+Em PowerShell:
+
+```powershell
+$key = [guid]::NewGuid().ToString()
+Invoke-RestMethod -Method Post http://localhost:5077/api/orders `
+  -ContentType 'application/json' `
+  -Headers @{ 'Idempotency-Key' = $key } `
+  -Body '{"symbol":"PETR4","side":"Buy","quantity":1000,"price":35.50}'
+```
+
+A chave identifica a ordem e volta como `orderId`. Repetir a requisição com a mesma chave e os mesmos dados devolve a decisão já tomada, sem contabilizar a ordem de novo; é assim que se reenvia uma ordem com resultado desconhecido. Uma chave nova é sempre uma ordem nova, mesmo com dados iguais. O formato é um único UUID diferente de zero, com hífens e sem aspas.
 
 Campos: `symbol` (`PETR4`, `VALE3`, `VIIA4`), `side` (`Buy`, `Sell`), `quantity` (inteiro de 1 a 99999) e `price` (0.01 a 999.99, múltiplo de 0.01). Enums são aceitos somente pelo nome (sem diferenciar maiúsculas/minúsculas) e números somente como números JSON. O preço nunca é arredondado: um número que não pode ser representado exatamente (por exemplo, com precisão além de 28 dígitos) é recusado. Propriedades repetidas no mesmo corpo, inclusive com caixa diferente, também são recusadas.
 
 | Status | Significado |
 |---|---|
 | 200 | Ordem respondida: `status` `Accepted` ou `Rejected`, com `orderId` e `message` (descrição em inglês). A rejeição inclui `rejectionReason`: `ExposureLimitExceeded` (limite excedido) ou `Other` |
-| 400 | Requisição inválida (ValidationProblemDetails). `errors` usa o nome do campo: `<Campo> is required.` (ausente ou `null`), `<Campo> has an invalid value.` (valor que não pode ser lido) ou a mensagem da regra violada; problemas no corpo inteiro usam a chave `body` |
-| 503 | Sem sessão FIX com o OrderAccumulator; a ordem não foi enviada |
-| 504 | Resultado desconhecido (`orderId` incluído); não reenviar sem confirmar o resultado |
+| 400 | Requisição inválida (ValidationProblemDetails). `errors` usa o nome do campo: `<Campo> is required.` (ausente ou `null`), `<Campo> has an invalid value.` (valor que não pode ser lido) ou a mensagem da regra violada; problemas no corpo inteiro usam a chave `body`, e cabeçalho ausente ou inválido, a chave `Idempotency-Key` |
+| 409 | `code` `SubmissionInProgress`: uma requisição com a mesma chave ainda aguarda resposta; esta não foi enviada. Repita depois |
+| 422 | `code` `IdempotencyKeyReused`: a chave pertence a uma ordem com outros dados; esta não foi processada |
+| 503 | Sem sessão FIX com o OrderAccumulator; esta requisição não foi enviada |
+| 504 | Resultado desconhecido (`orderId` incluído). Para reenviar com segurança, repita a requisição com a mesma chave |
 | 500 | Falha técnica genérica, sem detalhes internos |
 
 ### Frontend
@@ -231,7 +258,9 @@ npm ci
 npm run dev
 ```
 
-Acesse http://localhost:5173. Em desenvolvimento, o Vite encaminha `/api` para `http://localhost:5077` (proxy local, sem CORS). O formulário valida os campos durante a digitação e antes do envio, e a API continua sendo a autoridade das validações. A quantidade aceita somente dígitos (até 99.999); letras, sinais e separadores decimais são recusados com uma mensagem. O preço usa máscara com vírgula automática, preenchida da direita para a esquerda (digitar `3550` resulta em `35,50`), até 999,99; ao colar, valores como `35.5` ou `35,5` viram `35,50` e textos inválidos são recusados. Nenhum valor é arredondado ou alterado silenciosamente. O botão fica bloqueado durante o envio e não há reenvio automático: em resultado desconhecido ou falha, a tela orienta a não reenviar sem confirmar o resultado. Com o backend parado, o proxy responde 502 e a tela mostra falha técnica.
+Acesse http://localhost:5173. Em desenvolvimento, o Vite encaminha `/api` para `http://localhost:5077` (proxy local, sem CORS). O formulário valida os campos durante a digitação e antes do envio, e a API continua sendo a autoridade das validações. A quantidade aceita somente dígitos (até 99.999); letras, sinais e separadores decimais são recusados com uma mensagem. O preço usa máscara com vírgula automática, preenchida da direita para a esquerda (digitar `3550` resulta em `35,50`), até 999,99; ao colar, valores como `35.5` ou `35,5` viram `35,50` e textos inválidos são recusados. Nenhum valor é arredondado ou alterado silenciosamente. O botão fica bloqueado durante o envio e não há reenvio automático. Com o backend parado, o proxy responde 502 e a tela mostra falha técnica.
+
+A página gera a chave de cada ordem. Alterar qualquer campo, ou enviar de novo depois de uma ordem aceita ou rejeitada, cria outra ordem, com outra chave. Em resultado desconhecido ou falha, "Reenviar com segurança" repete a ordem original; "Enviar ordem" sem alterar os dados também. A chave fica só em memória: recarregar a página perde a opção de reenviar, e enviar uma nova ordem substitui a anterior na tela.
 
 Para ver uma rejeição, siga "Ver o limite de exposição"; para ver indisponibilidade, encerre o OrderAccumulator.
 
@@ -242,7 +271,7 @@ Com o OrderGenerator em execução pelo perfil padrão (ambiente Development):
 - Swagger UI: http://localhost:5077/swagger
 - Documento OpenAPI 3.1: http://localhost:5077/openapi/v1.json
 
-O documento descreve os campos obrigatórios, enums textuais, limites (`minimum`, `maximum`, `multipleOf: 0.01`), um exemplo de requisição e as respostas 200, 400, 415, 500, 503 e 504. Fora de Development, essas rotas retornam 404.
+O documento descreve os campos obrigatórios, enums textuais, limites (`minimum`, `maximum`, `multipleOf: 0.01`), um exemplo de requisição, o cabeçalho obrigatório `Idempotency-Key` (no Swagger UI, informe um UUID novo a cada ordem) e as respostas 200, 400, 409, 415, 422, 500, 503 e 504. Fora de Development, essas rotas retornam 404.
 
 ## Finalização e Instruções para a Apresentação
 

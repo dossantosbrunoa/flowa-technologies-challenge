@@ -64,7 +64,9 @@ public class OpenApiDocumentTests(OrderGeneratorFactory factory)
     [Theory]
     [InlineData("200", "application/json", "CreateOrderResponse")]
     [InlineData("400", "application/problem+json", "ValidationProblemDetails")]
+    [InlineData("409", "application/problem+json", "ProblemDetails")]
     [InlineData("415", "application/problem+json", "ProblemDetails")]
+    [InlineData("422", "application/problem+json", "ProblemDetails")]
     [InlineData("500", "application/problem+json", "ProblemDetails")]
     [InlineData("503", "application/problem+json", "ProblemDetails")]
     [InlineData("504", "application/problem+json", "ProblemDetails")]
@@ -86,7 +88,22 @@ public class OpenApiDocumentTests(OrderGeneratorFactory factory)
     {
         var responses = (await GetDocumentAsync())["paths"]!["/api/orders"]!["post"]!["responses"]!.AsObject();
 
-        Assert.Equal(["200", "400", "415", "500", "503", "504"], responses.Select(r => r.Key).Order());
+        Assert.Equal(["200", "400", "409", "415", "422", "500", "503", "504"], responses.Select(r => r.Key).Order());
+    }
+
+    [Fact]
+    public async Task GivenDevelopment_WhenGettingDocument_ThenIdempotencyKeyIsARequiredUuidHeaderWithoutExample()
+    {
+        var parameters = (await GetDocumentAsync())["paths"]!["/api/orders"]!["post"]!["parameters"]!;
+        var key = Assert.Single(parameters.AsArray())!;
+
+        Assert.Equal("Idempotency-Key", key["name"]!.GetValue<string>());
+        Assert.Equal("header", key["in"]!.GetValue<string>());
+        Assert.True(key["required"]?.GetValue<bool>());
+        // A fixed example would be repeated from Swagger UI and answered with the first decision.
+        Assert.Null(key["example"]);
+        Assert.Equal("uuid", key["schema"]!["format"]!.GetValue<string>());
+        Assert.False(string.IsNullOrWhiteSpace(key["description"]?.GetValue<string>()));
     }
 
     [Fact]

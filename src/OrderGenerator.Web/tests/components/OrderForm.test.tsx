@@ -11,18 +11,22 @@ import {
 } from '../../src/validation/inputMasks'
 import { INVALID_MESSAGES, REQUIRED_MESSAGES } from '../../src/validation/orderForm'
 
-function renderForm(options: { submitting?: boolean; serverInvalidFields?: OrderField[] } = {}) {
+function renderForm(options: { submitting?: boolean; resending?: boolean; serverInvalidFields?: OrderField[] } = {}) {
   const onSubmit = vi.fn()
+  const onEdit = vi.fn()
   const user = userEvent.setup()
   render(
     <OrderForm
       submitting={options.submitting ?? false}
       serverInvalidFields={options.serverInvalidFields ?? []}
+      resending={options.resending}
+      onEdit={onEdit}
       onSubmit={onSubmit}
     />,
   )
   return {
     onSubmit,
+    onEdit,
     user,
     symbol: screen.getByLabelText('Símbolo'),
     buy: screen.getByRole('radio', { name: 'Compra' }),
@@ -167,6 +171,43 @@ describe('OrderForm', () => {
       expect(element).toBeDisabled()
     }
     expect(screen.getByRole('button', { name: 'Enviando…' })).toBeDisabled()
+  })
+
+  it('given a resend in progress, when rendered, then blocks the form without saying it is being sent', () => {
+    const { symbol, buy, quantity, price } = renderForm({ resending: true })
+
+    for (const element of [symbol, buy, quantity, price]) {
+      expect(element).toBeDisabled()
+    }
+    expect(screen.getByRole('button', { name: 'Enviar ordem' })).toBeDisabled()
+  })
+
+  it('given each field, when its value changes, then reports the edit', async () => {
+    const { user, onEdit, symbol, buy, quantity, price } = renderForm()
+
+    await user.selectOptions(symbol, 'PETR4')
+    expect(onEdit).toHaveBeenCalledTimes(1)
+    await user.click(buy)
+    expect(onEdit).toHaveBeenCalledTimes(2)
+    await user.type(quantity, '1')
+    expect(onEdit).toHaveBeenCalledTimes(3)
+    await user.type(price, '5')
+    expect(onEdit).toHaveBeenCalledTimes(4)
+  })
+
+  it('given input that leaves the value as it was, when typing or pasting, then reports no edit', async () => {
+    const { user, onEdit, buy, quantity, price } = renderForm()
+    await user.click(buy)
+    await user.type(quantity, '1')
+    await user.type(price, '3550')
+    onEdit.mockClear()
+
+    await user.click(buy)
+    await user.type(quantity, 'a')
+    await user.click(price)
+    await user.paste('35.5')
+
+    expect(onEdit).not.toHaveBeenCalled()
   })
 
   it('given fields rejected by the server, when rendered and then edited, then shows and clears the server error', async () => {
