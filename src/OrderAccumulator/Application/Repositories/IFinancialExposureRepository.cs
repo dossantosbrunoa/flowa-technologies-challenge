@@ -11,4 +11,10 @@ public interface IFinancialExposureRepository
     /// not locked.
     /// </summary>
     FinancialExposure GetForUpdate(Symbol symbol);
+
+    /// <summary>
+    /// Reads the committed exposure of every symbol, ordered by symbol name, without locking or waiting
+    /// for the orders being processed.
+    /// </summary>
+    Task<IReadOnlyList<FinancialExposure>> ListAsync(CancellationToken cancellationToken);
 }

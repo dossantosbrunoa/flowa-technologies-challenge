@@ -89,6 +89,33 @@ public class FinancialExposureTests
     }
 
     [Fact]
+    public void GivenNewExposure_WhenReadingUtilization_ThenItIsZero() =>
+        Assert.Equal(0m, _exposure.UtilizationPercentage);
+
+    [Theory]
+    [InlineData(OrderSide.Buy)]
+    [InlineData(OrderSide.Sell)]
+    public void GivenSmallExposure_WhenReadingUtilization_ThenItIsPositiveAndNotRounded(OrderSide side)
+    {
+        Process(side, 1, 0.01m);
+
+        Assert.Equal(0.00000001m, _exposure.UtilizationPercentage);
+    }
+
+    [Theory]
+    [InlineData(OrderSide.Buy, OrderSide.Sell)]
+    [InlineData(OrderSide.Sell, OrderSide.Buy)]
+    public void GivenExactLimit_WhenReducedByOneCent_ThenUtilizationIsJustBelowOneHundred(
+        OrderSide side, OrderSide opposite)
+    {
+        ReachLimit(side);
+        Assert.Equal(100m, _exposure.UtilizationPercentage);
+
+        Process(opposite, 1, 0.01m);
+        Assert.Equal(99.99999999m, _exposure.UtilizationPercentage);
+    }
+
+    [Fact]
     public void GivenOrderForAnotherSymbol_WhenProcessing_ThenThrowsWithoutDeciding()
     {
         var order = TestOrders.Create(Symbol.VALE3);

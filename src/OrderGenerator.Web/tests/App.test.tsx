@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from '../src/App'
@@ -8,6 +8,30 @@ const ORDER_ID = '7916c00c-d74f-430d-9496-ba6e4c201c05'
 
 function jsonResponse(status: number, body: unknown) {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+}
+
+const EXPOSURES = [
+  { symbol: 'PETR4', currentExposure: 0, limit: 100_000_000, utilizationPercentage: 0 },
+  { symbol: 'VALE3', currentExposure: 0, limit: 100_000_000, utilizationPercentage: 0 },
+  { symbol: 'VIIA4', currentExposure: 0, limit: 100_000_000, utilizationPercentage: 0 },
+]
+
+const isExposureQuery = (url: string) => url === '/api/accumulator/exposures'
+
+/**
+ * Sends order requests to the given mock and answers every exposure query with zero exposure, unless
+ * exposure answers are given.
+ */
+function stubOrders(
+  orders: (url: string, init: RequestInit) => Promise<Response>,
+  exposures: (call: number) => Promise<Response> = async () => jsonResponse(200, EXPOSURES),
+) {
+  let exposureCalls = 0
+  const fetchMock = vi.fn((url: string, init: RequestInit) =>
+    isExposureQuery(url) ? exposures(exposureCalls++) : orders(url, init),
+  )
+  vi.stubGlobal('fetch', fetchMock)
+  return { exposureCalls: () => fetchMock.mock.calls.filter(([url]) => isExposureQuery(url)).length }
 }
 
 async function fillValidOrder(user: ReturnType<typeof userEvent.setup>) {
@@ -27,6 +51,7 @@ type Answer = 'accepted' | 'rejected' | 'network' | number
 function stubApi(...answers: Answer[]) {
   const requests: { key: string | null; order: unknown }[] = []
   const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+    expect(_url).toBe('/api/generator/orders')
     const answer = answers[requests.length]
     requests.push({
       key: new Headers(init.headers).get('Idempotency-Key'),
@@ -41,7 +66,7 @@ function stubApi(...answers: Answer[]) {
     }
     return jsonResponse(answer, { status: answer })
   })
-  vi.stubGlobal('fetch', fetchMock)
+  stubOrders(fetchMock)
   return requests
 }
 
@@ -59,6 +84,7 @@ afterEach(() => {
 
 describe('App', () => {
   it('given the page, when rendered, then shows no provisional processing notice', () => {
+    stubOrders(vi.fn())
     render(<App />)
 
     expect(screen.queryByRole('note')).not.toBeInTheDocument()
@@ -66,7 +92,7 @@ describe('App', () => {
   })
 
   it('given the limit is exceeded, when submitted, then shows the rejection and its reason', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () =>
+    stubOrders(vi.fn(async () =>
       jsonResponse(200, {
         orderId: ORDER_ID,
         status: 'Rejected',
@@ -87,7 +113,7 @@ describe('App', () => {
 
   it('given a valid order, when submitted, then shows sending and then the accepted result', async () => {
     let answer!: (response: Response) => void
-    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>((resolve) => (answer = resolve))))
+    stubOrders(vi.fn(() => new Promise<Response>((resolve) => (answer = resolve))))
     const user = userEvent.setup()
     render(<App />)
     await fillValidOrder(user)
@@ -108,7 +134,7 @@ describe('App', () => {
   it('given a submission in progress, when clicking submit again, then sends only one request', async () => {
     let answer!: (response: Response) => void
     const fetchMock = vi.fn(() => new Promise<Response>((resolve) => (answer = resolve)))
-    vi.stubGlobal('fetch', fetchMock)
+    stubOrders(fetchMock)
     const user = userEvent.setup()
     render(<App />)
     await fillValidOrder(user)
@@ -124,8 +150,7 @@ describe('App', () => {
   })
 
   it('given the server rejects a field, when submitted, then marks that field and keeps the typed data', async () => {
-    vi.stubGlobal(
-      'fetch',
+    stubOrders(
       vi.fn().mockResolvedValue(jsonResponse(400, { status: 400, errors: { price: ['Price has an invalid value.'] } })),
     )
     const user = userEvent.setup()
@@ -139,15 +164,16 @@ describe('App', () => {
     expect(screen.getByLabelText('Preço (R$)')).toHaveValue('35,50')
   })
 
-  it('given an invalid form, when submitted, then does not call the API', async () => {
+  it('given an invalid form, when submitted, then sends nothing and does not query the exposure again', async () => {
     const fetchMock = vi.fn()
-    vi.stubGlobal('fetch', fetchMock)
+    const api = stubOrders(fetchMock)
     const user = userEvent.setup()
     render(<App />)
 
     await user.click(screen.getByRole('button', { name: 'Enviar ordem' }))
 
     expect(fetchMock).not.toHaveBeenCalled()
+    expect(api.exposureCalls()).toBe(1)
   })
 })
 
@@ -315,7 +341,7 @@ describe('App, safe resend', () => {
       .fn()
       .mockResolvedValueOnce(jsonResponse(504, { status: 504 }))
       .mockImplementationOnce(() => new Promise<Response>((resolve) => (answer = resolve)))
-    vi.stubGlobal('fetch', fetchMock)
+    stubOrders(fetchMock)
     const user = await renderWithOrder()
     await user.click(screen.getByRole('button', SEND))
     const resend = await screen.findByRole('button', RESEND)
@@ -346,3 +372,125 @@ describe('App, safe resend', () => {
     expect(requests).toHaveLength(1)
   })
 })
+
+describe('App, exposure panel', () => {
+  function exposuresWith(petr4: number) {
+    return EXPOSURES.map((exposure) =>
+      exposure.symbol === 'PETR4'
+        ? { ...exposure, currentExposure: petr4, utilizationPercentage: (100 * Math.abs(petr4)) / 100_000_000 }
+        : exposure,
+    )
+  }
+
+  const cardOf = (symbol: string) => screen.getByRole('listitem', { name: symbol })
+
+  it('given the page, when opened, then queries the exposure once and shows every symbol above the form', async () => {
+    const api = stubOrders(vi.fn())
+    render(<App />)
+
+    expect(await screen.findAllByRole('listitem')).toHaveLength(3)
+    expect(api.exposureCalls()).toBe(1)
+    expect(screen.getByRole('heading', { level: 1, name: 'Ordens e exposição' })).toBeInTheDocument()
+    const panel = screen.getByRole('heading', { name: 'Exposição financeira' })
+    expect(panel.compareDocumentPosition(screen.getByRole('heading', { name: 'Dados da ordem' }))).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    )
+  })
+
+  it.each<[Answer, string]>([
+    ['accepted', 'Aceita'],
+    ['rejected', 'Rejeitada'],
+    [504, 'Resultado desconhecido'],
+    [503, 'Serviço indisponível'],
+    ['network', 'Falha de comunicação'],
+  ])('given the answer %s, when it arrives, then the exposure is queried again', async (answer, label) => {
+    const requests = stubApi(answer)
+    const user = await renderWithOrder()
+    await screen.findAllByRole('listitem')
+
+    await user.click(screen.getByRole('button', SEND))
+    await screen.findByText(label)
+
+    await waitFor(() => expect(fetchCalls(isExposureQuery)).toBe(2))
+    expect(requests).toHaveLength(1)
+  })
+
+  it('given an unknown result, when resent, then the exposure is queried after each attempt', async () => {
+    stubApi(504, 'accepted')
+    const user = await renderWithOrder()
+    await user.click(screen.getByRole('button', SEND))
+    await user.click(await screen.findByRole('button', RESEND))
+    await screen.findByText('Aceita')
+
+    await waitFor(() => expect(fetchCalls(isExposureQuery)).toBe(3))
+  })
+
+  it('given an accepted order, when the exposure is queried again, then shows the new value', async () => {
+    stubOrders(
+      async () => jsonResponse(200, { orderId: ORDER_ID, status: 'Accepted', message: 'x' }),
+      async (call) => jsonResponse(200, exposuresWith(call === 0 ? 0 : 35_500)),
+    )
+    const user = await renderWithOrder()
+
+    await user.click(screen.getByRole('button', SEND))
+
+    await waitFor(() => expect(within(cardOf('PETR4')).getByText(/35\.500,00/)).toBeInTheDocument())
+  })
+
+  it('given an older query answering after a newer one, when both arrive, then the newer value stays', async () => {
+    let answerFirst!: (response: Response) => void
+    stubOrders(
+      async () => jsonResponse(200, { orderId: ORDER_ID, status: 'Accepted', message: 'x' }),
+      (call) =>
+        call === 0
+          ? new Promise<Response>((resolve) => (answerFirst = resolve))
+          : Promise.resolve(jsonResponse(200, exposuresWith(35_500))),
+    )
+    const user = await renderWithOrder()
+
+    await user.click(screen.getByRole('button', SEND))
+    await waitFor(() => expect(within(cardOf('PETR4')).getByText(/35\.500,00/)).toBeInTheDocument())
+    await act(async () => answerFirst(jsonResponse(200, exposuresWith(0))))
+
+    expect(within(cardOf('PETR4')).getByText(/35\.500,00/)).toBeInTheDocument()
+  })
+
+  it('given a failing exposure query, when sending and resending, then the order flow is not affected', async () => {
+    const requests: string[] = []
+    stubOrders(
+      async (_url, init) => {
+        requests.push(new Headers(init.headers).get('Idempotency-Key')!)
+        return requests.length === 1
+          ? jsonResponse(504, { status: 504 })
+          : jsonResponse(200, { orderId: ORDER_ID, status: 'Accepted', message: 'x' })
+      },
+      async () => jsonResponse(500, { status: 500 }),
+    )
+    const user = await renderWithOrder()
+    expect(await screen.findByText('Exposição indisponível no momento.')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', SEND))
+    await user.click(await screen.findByRole('button', RESEND))
+
+    expect(await screen.findByText('Aceita')).toBeInTheDocument()
+    expect(requests).toEqual([requests[0], requests[0]])
+    expect(screen.queryByText(/R\$\s0,00/)).not.toBeInTheDocument()
+  })
+
+  it('given an exposure query still pending, when sending, then the order is sent and answered', async () => {
+    stubOrders(
+      async () => jsonResponse(200, { orderId: ORDER_ID, status: 'Accepted', message: 'x' }),
+      () => new Promise<Response>(() => {}),
+    )
+    const user = await renderWithOrder()
+    expect(screen.getByText('Carregando exposição…')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', SEND))
+
+    expect(await screen.findByText('Aceita')).toBeInTheDocument()
+  })
+})
+
+function fetchCalls(filter: (url: string) => boolean) {
+  return vi.mocked(fetch).mock.calls.filter(([url]) => filter(String(url))).length
+}

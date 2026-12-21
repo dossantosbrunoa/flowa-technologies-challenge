@@ -2,8 +2,10 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -11,9 +13,11 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using OrderAccumulator.Application.Results;
 using OrderAccumulator.Application.Services;
+using OrderAccumulator.Controllers.Extensions;
 using OrderAccumulator.Domain.Orders;
 using OrderAccumulator.Infrastructure.Extensions;
 using OrderAccumulator.Infrastructure.Persistence.Contexts;
+using OrderGenerator.Controllers;
 using QuickFix;
 
 namespace FlowaChallenge.IntegrationTests;
@@ -30,7 +34,8 @@ internal sealed class RunningApplications : IAsyncDisposable
     private readonly string _stores = Directory.CreateTempSubdirectory("flowa-fix-").FullName;
     private readonly int _accumulatorPort = GetFreePort();
     private readonly InterruptibleConnection _connection;
-    private WebApplicationFactory<Program>? _generator;
+    // Both applications have a public Program, so a type of the OrderGenerator identifies it.
+    private WebApplicationFactory<OrdersController>? _generator;
     private HttpClient? _client;
     private IHost? _accumulator;
     private string _accumulatorStore = "accumulator";
@@ -68,7 +73,7 @@ internal sealed class RunningApplications : IAsyncDisposable
 
     public void StartGenerator()
     {
-        _generator = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder
+        _generator = new WebApplicationFactory<OrdersController>().WithWebHostBuilder(builder => builder
             .ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["Fix:Port"] = _connection.Port.ToString(),
@@ -95,10 +100,38 @@ internal sealed class RunningApplications : IAsyncDisposable
         await WaitUntilAsync(() => IsReleased(Path.Combine(_stores, "generator")), "The generator kept its store open.");
     }
 
+    /// <summary>
+    /// Starts the OrderAccumulator on the same FIX port as before. The port is free while the application is
+    /// stopped, and an outgoing connection of another test may take it for a moment, so starting is retried.
+    /// </summary>
     public async Task StartAccumulatorAsync()
     {
+        using var timeout = new CancellationTokenSource(Timeout);
+        while (true)
+        {
+            var application = BuildAccumulator();
+            try
+            {
+                await application.StartAsync();
+                _accumulator = application;
+                return;
+            }
+            catch (SocketException exception)
+                when (exception.SocketErrorCode == SocketError.AddressAlreadyInUse && !timeout.IsCancellationRequested)
+            {
+                await application.DisposeAsync();
+                await Task.Delay(200);
+            }
+        }
+    }
+
+    private WebApplication BuildAccumulator()
+    {
         // Configured in memory only: the output folder holds the appsettings.json of both applications.
-        var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
+        // The name tells MVC where the controllers are.
+        var builder = WebApplication.CreateEmptyBuilder(
+            new WebApplicationOptions { ApplicationName = typeof(OrderProcessingService).Assembly.GetName().Name });
+        builder.WebHost.UseTestServer();
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Fix:AcceptHost"] = "127.0.0.1",
@@ -110,12 +143,14 @@ internal sealed class RunningApplications : IAsyncDisposable
         });
         builder.Logging.AddProvider(AccumulatorLogs);
         builder.Services
+            .AddOrderAccumulatorApi()
             .AddOrderAccumulator(builder.Configuration)
             .AddScoped<IOrderProcessingService>(provider => new ObservedOrderProcessingService(
                 this, ActivatorUtilities.CreateInstance<OrderProcessingService>(provider)));
 
-        _accumulator = builder.Build();
-        await _accumulator.StartAsync();
+        var application = builder.Build();
+        application.MapControllers();
+        return application;
     }
 
     public async Task StopAccumulatorAsync()
@@ -200,6 +235,13 @@ internal sealed class RunningApplications : IAsyncDisposable
     {
         var body = await response.Content.ReadFromJsonAsync<JsonElement>();
         return body.TryGetProperty("orderId", out var orderId) ? orderId.GetString() : null;
+    }
+
+    /// <summary>Gets the exposures from the OrderAccumulator API, as a client sees them.</summary>
+    public async Task<JsonElement[]> GetExposuresAsync()
+    {
+        using var client = _accumulator!.GetTestClient();
+        return (await client.GetFromJsonAsync<JsonElement[]>("/api/exposures"))!;
     }
 
     /// <summary>Reads the saved orders and the PETR4 exposure.</summary>

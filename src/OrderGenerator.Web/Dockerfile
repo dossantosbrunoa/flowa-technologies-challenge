@@ -1,4 +1,4 @@
-# Local development image for the frontend: Vite dev server with the /api proxy.
+# Local development image for the frontend: Vite dev server with the proxy to both APIs.
 FROM node:24-alpine
 WORKDIR /app
 RUN chown node:node /app
