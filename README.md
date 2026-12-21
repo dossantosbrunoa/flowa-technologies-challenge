@@ -28,6 +28,7 @@ A ordem sai do formulário, é enviada ao OrderAccumulator como **NewOrderSingle
 - xUnit, Microsoft.AspNetCore.Mvc.Testing e Testcontainers (testes)
 - Frontend: React 19, TypeScript, Vite 8 e oxlint (lint), com npm; CSS simples e hooks nativos, sem bibliotecas de runtime adicionais
 - Testes de frontend: Vitest, Testing Library (React, user-event, jest-dom) e jsdom
+- Qualidade: Stryker.NET 5.2.0 (testes de mutação, ferramenta local do .NET) e GitHub Actions (integração contínua)
 
 ## Estrutura
 
@@ -41,6 +42,8 @@ tests/OrderAccumulator.Tests/ Testes xUnit do OrderAccumulator
 tests/FlowaChallenge.IntegrationTests/ Testes xUnit com as duas aplicações conectadas via FIX
 compose.yaml                  Execução local de todos os serviços com Docker Compose
 compose.local-db.yaml         Opcional: publica o PostgreSQL em 127.0.0.1, para a execução individual
+dotnet-tools.json             Ferramentas locais do .NET (dotnet-ef e Stryker.NET)
+.github/workflows/ci.yml      Integração contínua (GitHub Actions)
 ```
 
 ## Pré-requisitos
@@ -76,6 +79,77 @@ npm run build
 Os testes da sessão FIX sobem uma contraparte QuickFIX/n dentro do próprio projeto de teste, em portas livres e com intervalos de 1 s, e cobrem Logon, Heartbeat, reconexão, inicialização sem contraparte e Logout no encerramento; a validação da seção `Fix` também é testada nas duas aplicações. Também cobrem o mapeamento das mensagens, validadas contra o dicionário FIX 4.4, e os resultados do envio (aceita, rejeitada, sem sessão, sem resposta, queda da sessão). Os testes de integração executam as duas aplicações no mesmo processo, de `POST /api/orders` até o banco e a resposta do OrderAccumulator. Também simulam quedas antes e depois de a ordem ser gravada, perda da conexão antes da resposta e reinício de cada aplicação, e verificam o reenvio das mensagens e a exposição. O reenvio da mesma ordem com a mesma chave é testado após resposta perdida, falha antes da gravação e reinício do OrderGenerator, junto com o reenvio do protocolo, em requisições simultâneas e com outros dados, sempre conferindo que ela é contabilizada uma vez. Os testes com banco cobrem migrations, constraints, atomicidade, ordens concorrentes perto do limite e ordens repetidas. A consulta da exposição é testada do envio da ordem até `GET /api/exposures`, inclusive durante o processamento de uma ordem, após rejeição, reenvio e reinício, e com a aplicação real iniciando HTTP e FIX só depois do banco; seu documento OpenAPI é conferido com a resposta real. O histórico é testado no banco real (páginas, total, página além da última, cada ordenação nas duas direções, empates sem repetir nem pular ordens, filtros e combinações, leitura sem esperar uma ordem em processamento e os índices criados pela migration), nos parâmetros (cada valor inválido com a chave e a mensagem do erro) e no fluxo completo, do envio até `GET /api/orders`, inclusive após resposta perdida, reenvio e reinício. Os testes HTTP do OrderGenerator removem o initiator FIX, para não tentar conectar em `127.0.0.1:9878`.
 
 Os testes do frontend ficam em `src/OrderGenerator.Web/tests/` (estrutura espelhando `src/`) e cobrem as regras de validação e máscaras, o cliente da API (com `fetch` simulado), os componentes e estados da tela, e quando a chave da ordem é trocada ou repetida, além do painel de exposição (consulta, prazo, respostas fora de ordem e falhas), das abas (clique, teclado e endereço, sem perder o formulário), do histórico (filtros, ordenação, paginação, vazios e falhas independentes da exposição) e do proxy do Vite, testado com o Vite real e dois servidores locais. O `npm test` executa `scripts/test.mjs`, que inicia o Vitest com a letra da unidade em maiúsculo: no Windows, um terminal aberto em `c:\...` faria o Vitest carregar duas cópias do seu runner e todas as suítes falhariam.
+
+## Qualidade
+
+### Integração contínua
+
+O workflow `.github/workflows/ci.yml` (GitHub Actions) está configurado para rodar a cada pull request e a cada push na `main`, em dois jobs: build e testes .NET em Release, incluindo os testes com PostgreSQL (o Testcontainers usa o Docker do runner), e, no frontend, `npm ci`, lint, testes e build.
+
+### Testes de mutação (Stryker.NET)
+
+O Stryker.NET altera o código de produção (cria "mutantes") e confere se algum teste falha com cada alteração. Ele fica no manifesto de ferramentas locais, e cada projeto de teste de unidade tem um `stryker-config.json` com os arquivos alterados: domínio, serviços de aplicação e conversão das mensagens FIX e, no OrderGenerator, também a leitura e a validação da entrada da API. No OrderAccumulator, os testes com banco ficam de fora, por serem lentos; por isso o `OrderProcessingService`, coberto só por eles, aparece como sem cobertura.
+
+```bash
+dotnet tool restore
+cd tests/OrderGenerator.Tests      # ou tests/OrderAccumulator.Tests
+dotnet stryker
+```
+
+O relatório HTML fica em `StrykerOutput/<data>/reports/mutation-report.html`, dentro do projeto de teste. Na máquina de desenvolvimento, a execução levou cerca de 19 min no OrderGenerator e 6 min no OrderAccumulator. Os resultados medidos estão em `docs/ARCHITECTURE.md`.
+
+### Análise estática (SonarQube, opcional)
+
+Roteiro para analisar o backend (C#, com cobertura) e o frontend (TypeScript) num SonarQube local e descartável. Nada disso fica no repositório. Os comandos são para bash; no Git Bash do Windows, defina antes `export MSYS_NO_PATHCONV=1`, para que argumentos como `/k:` não sejam convertidos em caminhos.
+
+1. Suba o servidor e aguarde `"status":"UP"` (cerca de 3 min):
+
+   ```bash
+   docker run -d --name sonarqube -p 127.0.0.1:9000:9000 sonarqube:community
+   curl http://127.0.0.1:9000/api/system/status
+   ```
+
+2. Em http://127.0.0.1:9000, entre com `admin`/`admin`, defina a nova senha pedida e gere um token em *My Account → Security*. Guarde-o numa variável, sem gravá-lo em arquivo:
+
+   ```bash
+   export SONAR_TOKEN=<token gerado>
+   ```
+
+3. Instale o scanner .NET. Não é preciso ter Java: o servidor fornece o Java na primeira análise.
+
+   ```bash
+   dotnet tool install --global dotnet-sonarscanner
+   ```
+
+4. Analise o backend, na raiz do repositório. Os testes geram a cobertura; os que usam banco precisam do Docker.
+
+   ```bash
+   dotnet sonarscanner begin /k:flowa-backend /d:sonar.host.url=http://127.0.0.1:9000 \
+     /d:sonar.token="$SONAR_TOKEN" \
+     /d:sonar.exclusions="**/Migrations/**,src/OrderGenerator.Web/**" \
+     /d:sonar.cs.opencover.reportsPaths="tests/**/TestResults/**/coverage.opencover.xml"
+   dotnet build FlowaChallenge.sln --no-incremental
+   dotnet test FlowaChallenge.sln --no-build --collect "XPlat Code Coverage" -- \
+     DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=opencover
+   dotnet sonarscanner end /d:sonar.token="$SONAR_TOKEN"
+   ```
+
+5. Analise o frontend com o scanner em container, também na raiz:
+
+   ```bash
+   docker run --rm --add-host=host.docker.internal:host-gateway \
+     -e SONAR_HOST_URL=http://host.docker.internal:9000 -e SONAR_TOKEN="$SONAR_TOKEN" \
+     -v "$(pwd)/src/OrderGenerator.Web:/usr/src:ro" sonarsource/sonar-scanner-cli \
+     -Dsonar.projectKey=flowa-frontend -Dsonar.sources=src -Dsonar.tests=tests \
+     -Dsonar.exclusions="**/node_modules/**,**/dist/**" -Dsonar.working.directory=/tmp/scannerwork
+   ```
+
+6. Veja os projetos `flowa-backend` e `flowa-frontend` em http://127.0.0.1:9000. Depois, remova o servidor e os arquivos gerados:
+
+   ```bash
+   docker rm -fv sonarqube
+   rm -rf .sonarqube tests/*/TestResults
+   ```
 
 ## Execução
 

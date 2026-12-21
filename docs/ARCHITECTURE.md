@@ -41,7 +41,7 @@ O OrderGenerator abre a sessão FIX, e só o OrderAccumulator acessa o banco. A 
 - Composição: o `Program.cs` de cada aplicação apenas chama extensions de `IServiceCollection` definidas na pasta `Extensions` da camada dona do recurso (`AddOrderGeneratorApi` e `AddOrderAccumulatorApi` em `Controllers`, `AddOrderSubmission`, `AddOrderProcessing`, `AddFinancialExposureService` e `AddOrderHistoryService` em `Application`, `AddPersistence` e `AddFixInitiator`/`AddFixAcceptor` em `Infrastructure`) e, no OrderGenerator, configura o pipeline HTTP. No OrderAccumulator, `AddOrderAccumulator` reúne o processamento, a consulta, o banco e o FIX na ordem exigida (banco antes da porta FIX) e é usada também pelos testes; a API HTTP fica em `AddOrderAccumulatorApi`, chamada pelo `Program.cs`. A implementação de `IOrderSubmissionGateway` é registrada por `AddFixInitiator`, separada do serviço de aplicação.
 - Testes seguem a mesma estrutura de pastas do projeto testado e nomes no padrão `Given<Contexto>_When<Ação>_Then<Resultado>`; testes de erro verificam status, campo e mensagem retornados.
 - Não há referências de projeto entre as duas aplicações nem projeto compartilhado. O pequeno código de sessão FIX (opções, montagem das configurações, callbacks, estado) é duplicado em cada aplicação de propósito.
-- Os testes de sessão FIX de cada aplicação usam uma contraparte QuickFIX/n criada no próprio projeto de teste (portas efêmeras, CompIDs únicos por teste porque o QuickFIX/n mantém um registro de sessões por processo, intervalos de 1 s, armazenamento em diretório temporário e espera por condição). Os testes HTTP do OrderGenerator usam uma fábrica que remove o initiator FIX.
+- Os testes de sessão FIX de cada aplicação usam uma contraparte QuickFIX/n criada no próprio projeto de teste (portas livres sorteadas fora das faixas efêmeras do Windows e do Linux, de onde o sistema e o Docker tiram portas para conexões de saída e containers, CompIDs únicos por teste porque o QuickFIX/n mantém um registro de sessões por processo, intervalos de 1 s, armazenamento em diretório temporário e espera por condição). Os testes HTTP do OrderGenerator usam uma fábrica que remove o initiator FIX.
 - `compose.yaml` (raiz) executa localmente o PostgreSQL e os três componentes, cada um com seu Dockerfile (`src/OrderAccumulator`, `src/OrderGenerator`, `src/OrderGenerator.Web`): imagens .NET multi-stage (SDK para build, runtime/aspnet para execução, usuário não-root) e o frontend no servidor de desenvolvimento do Vite (Node 24, usuário `node`). Destina-se apenas a desenvolvimento: as duas APIs em Development, portas publicadas só em `127.0.0.1` (5077, 5078 e 5173), senha do banco com valor padrão de desenvolvimento, um volume para o banco e um para a sessão FIX de cada aplicação (o diretório é criado na imagem com o usuário não-root como dono). A porta do PostgreSQL só é publicada, também em `127.0.0.1`, com o arquivo opcional `compose.local-db.yaml`. O proxy do Vite usa `GENERATOR_PROXY_TARGET` e `ACCUMULATOR_PROXY_TARGET` (padrões `http://localhost:5077` e `http://localhost:5078`, lidos apenas pelo servidor de desenvolvimento). A execução individual de cada aplicação continua suportada.
 
 ## Sessão FIX
@@ -210,6 +210,24 @@ A recuperação nativa só se tornou segura com a idempotência do processamento
 
 Em troca, uma gravação lenta atrasa as demais mensagens da sessão. O desafio não define volume que justifique a alternativa.
 
+## Qualidade e testes
+
+- Integração contínua com GitHub Actions (`.github/workflows/ci.yml`): build e testes .NET em Release, incluindo os testes com PostgreSQL, e lint, testes e build do frontend, em jobs separados e com permissão só de leitura. Stryker e SonarQube ficam fora do CI, por serem lentos e servirem a análises pontuais.
+- Testes de mutação com Stryker.NET, ferramenta local versionada em `dotnet-tools.json`, com o escopo em `stryker-config.json` de cada projeto de teste de unidade: domínio, serviços de aplicação, conversão das mensagens FIX e, no OrderGenerator, leitura e validação da entrada da API. Sem nota mínima: os mutantes sobreviventes são avaliados um a um. No OrderAccumulator, os testes com banco ficam fora da configuração versionada.
+- Análise estática com SonarQube Community, executada localmente em container descartável, sem configuração nem token no repositório; o roteiro está no README. Migrations, testes, `dist` e `node_modules` ficam fora da análise.
+
+Resultados medidos em 2026-12-21:
+
+| Medição | Resultado |
+|---|---|
+| Stryker, OrderGenerator | 82,80% (77 de 93 mutantes detectados) |
+| Stryker, OrderAccumulator, sem os testes com banco | 73,21% (82 de 87; 25 mutantes sem cobertura, 21 deles no `OrderProcessingService`) |
+| Stryker, `OrderProcessingService` com os testes com banco | 71,43% (15 de 20; 1 sem cobertura) |
+| SonarQube, backend | 0 bugs, 0 vulnerabilidades, 0 security hotspots, 22 code smells, cobertura de 96,7% (linhas 97,7%, ramos 93,3%), duplicação de 1,3%, quality gate aprovado |
+| SonarQube, frontend | 0 issues, quality gate aprovado; cobertura não medida |
+
+Os mutantes sobreviventes são, na maior parte, equivalentes (mudanças que nenhum número JSON válido distingue), logs e mensagens de exceção; o conteúdo e a ordem dos logs são verificados pelos testes de integração. Os code smells são avisos de baixo impacto (argumentos de log avaliados com o log desligado, `Run` síncrono no `Program.cs`, declaração `public partial class Program` desnecessária no .NET 10, `Dispose` em classes de teste). Os testes passaram a escolher portas fora das faixas efêmeras: com as suítes em paralelo, uma porta escolhida na faixa efêmera chegou a ser ocupada por outro processo antes de o teste abri-la.
+
 ## Decisões em aberto
 
 Observabilidade além dos logs. Esse ponto ainda não foi implementado nem definido.
@@ -232,4 +250,5 @@ Limitações atuais:
 - O painel de exposição não se atualiza sozinho: ordens de outra aba ou recuperadas depois de uma falha só aparecem após o próximo envio ou ao recarregar a página, o que perde a opção de reenviar uma ordem sem resultado.
 - `GET /api/exposures` e `GET /api/orders` não têm autenticação. Com a porta HTTP ocupada, o OrderAccumulator não inicia, nem a sessão FIX.
 - No histórico, ordens que chegam enquanto se navega deslocam as páginas: uma ordem pode reaparecer na página seguinte. A contagem e as ordenações por quantidade, preço e total percorrem as ordens filtradas, o que fica mais lento com muitas ordens (com 1 milhão, medido: até 552 ms ordenando por total).
+- Testes sensíveis a tempo podem falhar raramente com a máquina sobrecarregada: em 25 execuções sob carga, um reenvio após timeout no teste do gateway do OrderGenerator ficou sem resposta uma vez (causa não identificada; hipótese: queda da sessão, que usa heartbeat de 1 s nos testes). Uma falha anterior no teste de logs do fluxo completo não se repetiu.
 - `submittedAt` vem do relógio do OrderGenerator e `processedAt` do OrderAccumulator; com relógios diferentes, podem parecer fora de ordem. A ordenação usa só `processedAt`.
