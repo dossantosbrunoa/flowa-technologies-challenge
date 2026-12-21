@@ -40,8 +40,9 @@ public class FixInitiatorHostedServiceTests : IDisposable
         var stopwatch = Stopwatch.StartNew();
         await _service.StartAsync(CancellationToken.None);
 
-        // Generous, as a loaded machine takes longer; waiting for an acceptor would never end.
-        Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(5), $"StartAsync took {stopwatch.Elapsed}.");
+        // Generous, as a loaded machine takes longer (5.4 s was measured with coverage and parallel
+        // suites); waiting for an acceptor would never end.
+        Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(30), $"StartAsync took {stopwatch.Elapsed}.");
         Assert.False(IsLoggedOn(_options));
     }
 

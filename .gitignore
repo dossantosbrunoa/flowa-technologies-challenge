@@ -487,3 +487,7 @@ $RECYCLE.BIN/
 # Frontend (Vite) build output and local env files
 src/OrderGenerator.Web/dist/
 src/OrderGenerator.Web/*.local
+
+# Mutation testing (Stryker.NET) and SonarQube scanner output
+StrykerOutput/
+.sonarqube/

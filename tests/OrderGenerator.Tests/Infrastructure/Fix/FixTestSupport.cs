@@ -44,13 +44,27 @@ internal static class FixTestSupport
         return store.NextSenderMsgSeqNum;
     }
 
+    /// <summary>
+    /// A loopback port that is free now, taken outside the ephemeral ranges (Windows 49152–65535,
+    /// Linux 32768–60999). The OS and Docker take ports from those ranges for outgoing connections and
+    /// published containers, so a port chosen there could be taken before the test listens on it.
+    /// </summary>
     public static int GetFreePort()
     {
-        var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
-        return port;
+        for (var attempt = 1; ; attempt++)
+        {
+            var port = Random.Shared.Next(20_000, 32_768);
+            try
+            {
+                var listener = new TcpListener(IPAddress.Loopback, port);
+                listener.Start();
+                listener.Stop();
+                return port;
+            }
+            catch (SocketException) when (attempt < 100)
+            {
+            }
+        }
     }
 
     /// <summary>

@@ -1,0 +1,16 @@
+{
+  "stryker-config": {
+    "project": "OrderGenerator.csproj",
+    "mutate": [
+      "**/Domain/**/*.cs",
+      "**/Application/Services/**/*.cs",
+      "**/Infrastructure/Fix/Mappers/**/*.cs",
+      "**/Controllers/Binding/**/*.cs",
+      "**/Controllers/Contracts/**/*.cs",
+      "**/Controllers/Json/**/*.cs"
+    ],
+    "coverage-analysis": "perTest",
+    "reporters": ["progress", "html", "json"],
+    "thresholds": { "high": 80, "low": 60, "break": 0 }
+  }
+}

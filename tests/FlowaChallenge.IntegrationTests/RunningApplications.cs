@@ -122,6 +122,12 @@ internal sealed class RunningApplications : IAsyncDisposable
                 await application.DisposeAsync();
                 await Task.Delay(200);
             }
+            catch
+            {
+                // Releases the session store, so that disposing removes the stores and reports only this error.
+                await application.DisposeAsync();
+                throw;
+            }
         }
     }
 
@@ -269,11 +275,27 @@ internal sealed class RunningApplications : IAsyncDisposable
         Directory.Delete(_stores, recursive: true);
     }
 
+    /// <summary>
+    /// A loopback port that is free now, taken outside the ephemeral ranges (Windows 49152–65535,
+    /// Linux 32768–60999). The OS and Docker take ports from those ranges for outgoing connections and
+    /// published containers, so a port chosen there could be taken before the test listens on it.
+    /// </summary>
     private static int GetFreePort()
     {
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        return ((IPEndPoint)listener.LocalEndpoint).Port;
+        for (var attempt = 1; ; attempt++)
+        {
+            var port = Random.Shared.Next(20_000, 32_768);
+            try
+            {
+                var listener = new TcpListener(IPAddress.Loopback, port);
+                listener.Start();
+                listener.Stop();
+                return port;
+            }
+            catch (SocketException) when (attempt < 100)
+            {
+            }
+        }
     }
 
     private static void CopyOpenFiles(string source, string target)
