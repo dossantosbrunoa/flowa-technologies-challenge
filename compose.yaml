@@ -1,8 +1,9 @@
-# Local development only: runs the OrderAccumulator, the OrderGenerator API (Development
+# Local development only: runs the OrderAccumulator, the OrderGenerator API (both in the Development
 # environment) and the frontend with a single command.
 #   docker compose up --build
 # Ports are bound to 127.0.0.1 only. The FIX session (port 9878) and PostgreSQL stay inside the Compose
-# network (see compose.local-db.yaml to reach the database from the host).
+# network (see compose.local-db.yaml to reach the database from the host). The page reaches both APIs
+# through the Vite proxy; each API is also published for direct calls (5077 and 5078).
 # POSTGRES_PASSWORD replaces the development-only default password. It applies when the volume is created.
 # The two applications do not depend on each other: the OrderGenerator keeps retrying the FIX connection.
 # The OrderAccumulator waits for the database, where it applies its migrations before accepting orders.
@@ -31,7 +32,7 @@ services:
       context: .
       dockerfile: src/OrderAccumulator/Dockerfile
     environment:
-      DOTNET_ENVIRONMENT: Development
+      ASPNETCORE_ENVIRONMENT: Development
       Fix__AcceptHost: 0.0.0.0
       Database__ConnectionString: Host=postgres;Database=order_accumulator;Username=flowa;Password=${POSTGRES_PASSWORD:-flowa_dev}
     depends_on:
@@ -39,6 +40,8 @@ services:
         condition: service_healthy
     volumes:
       - orderaccumulator-fix-store:/app/fix-store
+    ports:
+      - "127.0.0.1:5078:8080"
     stop_grace_period: 15s
 
   ordergenerator:
@@ -58,11 +61,13 @@ services:
     build:
       context: src/OrderGenerator.Web
     environment:
-      API_PROXY_TARGET: http://ordergenerator:8080
+      GENERATOR_PROXY_TARGET: http://ordergenerator:8080
+      ACCUMULATOR_PROXY_TARGET: http://orderaccumulator:8080
     ports:
       - "127.0.0.1:5173:5173"
     depends_on:
       - ordergenerator
+      - orderaccumulator
 
 volumes:
   postgres-data:

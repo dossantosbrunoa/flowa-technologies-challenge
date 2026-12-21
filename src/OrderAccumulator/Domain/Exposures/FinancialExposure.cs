@@ -23,6 +23,9 @@ public sealed class FinancialExposure
 
     public DateTimeOffset UpdatedAt { get; private set; }
 
+    /// <summary>Share of the limit in use, from 0 to 100, whatever the direction. Not rounded.</summary>
+    public decimal UtilizationPercentage => 100m * Math.Abs(CurrentExposure) / Limit;
+
     /// <summary>
     /// Decides on the order and records the decision in it. Only an accepted order changes the exposure.
     /// </summary>

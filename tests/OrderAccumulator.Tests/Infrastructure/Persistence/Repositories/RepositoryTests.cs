@@ -82,5 +82,29 @@ public sealed class RepositoryTests(PostgresFixture postgres) : IAsyncLifetime
         Assert.All(await reading.FinancialExposures.ToListAsync(), e => Assert.Equal(0m, e.CurrentExposure));
     }
 
+    [Fact]
+    public async Task GivenUncommittedOrderHoldingTheLock_WhenListing_ThenReadsTheCommittedValuesWithoutWaiting()
+    {
+        await using var writing = CreateContext();
+        await using var reading = CreateContext();
+        reading.Database.SetCommandTimeout(1);
+        var exposures = new FinancialExposureRepository(reading);
+        var order = TestOrders.Create(side: OrderSide.Sell, quantity: 100, price: 35.50m);
+        await using var transaction = await writing.Database.BeginTransactionAsync();
+        new FinancialExposureRepository(writing).GetForUpdate(order.Symbol).Process(order, DateTimeOffset.UtcNow);
+        await writing.SaveChangesAsync();
+
+        var during = await exposures.ListAsync(CancellationToken.None);
+        await transaction.CommitAsync();
+        var after = await exposures.ListAsync(CancellationToken.None);
+
+        Assert.Equal([Symbol.PETR4, Symbol.VALE3, Symbol.VIIA4], during.Select(e => e.Symbol));
+        Assert.Equal([Symbol.PETR4, Symbol.VALE3, Symbol.VIIA4], after.Select(e => e.Symbol));
+        Assert.All(during, e => Assert.Equal(0m, e.CurrentExposure));
+        Assert.Equal(-3_550m, after.Single(e => e.Symbol == order.Symbol).CurrentExposure);
+        Assert.All(after.Where(e => e.Symbol != order.Symbol), e => Assert.Equal(0m, e.CurrentExposure));
+        Assert.Empty(reading.ChangeTracker.Entries());
+    }
+
     private OrderAccumulatorDbContext CreateContext() => PostgresFixture.CreateContext(_connectionString);
 }

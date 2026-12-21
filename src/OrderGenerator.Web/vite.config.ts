@@ -8,10 +8,18 @@ export default defineConfig({
   server: {
     port: 5173,
     strictPort: true,
-    // Development only: forwards API calls to the OrderGenerator backend (no CORS needed).
-    // API_PROXY_TARGET is read by the dev server only (not exposed to the browser); Docker Compose sets it.
+    // Development only: forwards API calls to each backend (no CORS needed), removing the service segment:
+    // /api/generator/orders reaches /api/orders on the OrderGenerator. The targets are read by the dev server
+    // only (not exposed to the browser); Docker Compose sets them.
     proxy: {
-      '/api': process.env.API_PROXY_TARGET ?? 'http://localhost:5077',
+      '/api/generator': {
+        target: process.env.GENERATOR_PROXY_TARGET ?? 'http://localhost:5077',
+        rewrite: (path) => path.replace(/^\/api\/generator/, '/api'),
+      },
+      '/api/accumulator': {
+        target: process.env.ACCUMULATOR_PROXY_TARGET ?? 'http://localhost:5078',
+        rewrite: (path) => path.replace(/^\/api\/accumulator/, '/api'),
+      },
     },
   },
   test: {

@@ -21,4 +21,10 @@ public sealed class FinancialExposureRepository(OrderAccumulatorDbContext contex
             .FromSql($"""SELECT * FROM "FinancialExposures" WHERE "Symbol" = {key} FOR UPDATE""")
             .Single();
     }
+
+    public async Task<IReadOnlyList<FinancialExposure>> ListAsync(CancellationToken cancellationToken) =>
+        await context.FinancialExposures
+            .AsNoTracking()
+            .OrderBy(exposure => exposure.Symbol)
+            .ToListAsync(cancellationToken);
 }

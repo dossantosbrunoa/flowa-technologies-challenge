@@ -6,7 +6,7 @@ import {
   type RejectionReason,
 } from '../types/orders'
 
-const ORDERS_URL = '/api/orders'
+const ORDERS_URL = '/api/generator/orders'
 
 /**
  * Outcome of one submission attempt. Technical payloads are never exposed; only what the UI needs.

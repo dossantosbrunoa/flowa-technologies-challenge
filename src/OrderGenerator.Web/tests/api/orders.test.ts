@@ -22,14 +22,14 @@ afterEach(() => {
 })
 
 describe('submitOrder', () => {
-  it('given an order, when submitting, then posts it once as JSON to /api/orders with its key', async () => {
+  it('given an order, when submitting, then posts it once as JSON to the OrderGenerator through the proxy, with its key', async () => {
     const fetchMock = respond(200, { orderId: ORDER_ID, status: 'Accepted', message: 'ok' })
 
     await submitOrder(ORDER, KEY)
 
     expect(fetchMock).toHaveBeenCalledTimes(1)
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
-    expect(url).toBe('/api/orders')
+    expect(url).toBe('/api/generator/orders')
     expect(init.method).toBe('POST')
     expect(new Headers(init.headers).get('Content-Type')).toBe('application/json')
     expect(new Headers(init.headers).get('Idempotency-Key')).toBe(KEY)
