@@ -1,6 +1,6 @@
 using OrderAccumulator.Application.Results;
 
-namespace OrderAccumulator.Application.Services;
+namespace OrderAccumulator.Application.Services.Interfaces;
 
 /// <summary>Reads the saved financial exposure. Never changes it.</summary>
 public interface IFinancialExposureService

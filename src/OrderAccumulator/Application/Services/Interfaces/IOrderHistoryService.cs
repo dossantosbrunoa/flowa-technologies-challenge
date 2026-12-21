@@ -1,7 +1,7 @@
-using OrderAccumulator.Application.Repositories;
+using OrderAccumulator.Application.Queries;
 using OrderAccumulator.Application.Results;
 
-namespace OrderAccumulator.Application.Services;
+namespace OrderAccumulator.Application.Services.Interfaces;
 
 /// <summary>Lists the processed orders. Never changes them.</summary>
 public interface IOrderHistoryService

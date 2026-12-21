@@ -1,8 +1,8 @@
-using OrderAccumulator.Application.Repositories;
+using OrderAccumulator.Application.Queries;
 using OrderAccumulator.Application.Results;
-using OrderAccumulator.Application.Services;
+using OrderAccumulator.Application.Services.Interfaces;
 
-namespace OrderAccumulator.Tests.Application.Services;
+namespace OrderAccumulator.Tests.Application.Services.Interfaces;
 
 internal sealed class StubOrderHistoryService(
     Func<OrderFilter, CancellationToken, Task<OrderHistoryResult>> list) : IOrderHistoryService

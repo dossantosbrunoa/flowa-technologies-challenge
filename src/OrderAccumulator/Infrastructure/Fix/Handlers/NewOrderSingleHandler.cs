@@ -1,9 +1,9 @@
 using OrderAccumulator.Application.Results;
-using OrderAccumulator.Application.Services;
+using OrderAccumulator.Application.Services.Interfaces;
 using OrderAccumulator.Infrastructure.Fix.Mappers;
 using QuickFix;
-using QuickFix.Fields;
 using QuickFix.FIX44;
+using QuickFix.Fields;
 using Message = QuickFix.Message;
 using Order = OrderAccumulator.Domain.Orders.Order;
 

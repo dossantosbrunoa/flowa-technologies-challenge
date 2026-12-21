@@ -3,7 +3,7 @@ using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
-using OrderAccumulator.Application.Repositories;
+using OrderAccumulator.Application.Queries;
 using OrderAccumulator.Application.Results;
 using OrderAccumulator.Domain.Orders;
 using OrderAccumulator.Tests.Controllers;

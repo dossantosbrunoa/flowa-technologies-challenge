@@ -1,5 +1,7 @@
+using OrderAccumulator.Application.Queries;
 using OrderAccumulator.Application.Repositories;
 using OrderAccumulator.Application.Results;
+using OrderAccumulator.Application.Services.Interfaces;
 using OrderAccumulator.Domain.Orders;
 
 namespace OrderAccumulator.Application.Services;

@@ -1,4 +1,5 @@
 using OrderAccumulator.Application.Services;
+using OrderAccumulator.Application.Services.Interfaces;
 
 namespace OrderAccumulator.Application.Extensions;
 

@@ -2,7 +2,7 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Mvc;
 using OrderGenerator.Application.Results;
-using OrderGenerator.Application.Services;
+using OrderGenerator.Application.Services.Interfaces;
 using OrderGenerator.Controllers.Binding;
 using OrderGenerator.Controllers.Contracts;
 using OrderGenerator.Domain.Orders;

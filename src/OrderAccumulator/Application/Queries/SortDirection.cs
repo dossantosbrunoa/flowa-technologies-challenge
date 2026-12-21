@@ -1,4 +1,4 @@
-namespace OrderAccumulator.Application.Repositories;
+namespace OrderAccumulator.Application.Queries;
 
 public enum SortDirection
 {

@@ -1,3 +1,4 @@
+using OrderAccumulator.Application.Queries;
 using OrderAccumulator.Application.Repositories;
 using OrderAccumulator.Domain.Orders;
 
