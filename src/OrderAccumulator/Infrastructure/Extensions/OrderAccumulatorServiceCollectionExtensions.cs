@@ -13,6 +13,7 @@ public static class OrderAccumulatorServiceCollectionExtensions
         services
             .AddOrderProcessing()
             .AddFinancialExposureService()
+            .AddOrderHistoryService()
             .AddPersistence(configuration)
             .AddFixAcceptor(configuration);
 }

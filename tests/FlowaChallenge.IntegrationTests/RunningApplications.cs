@@ -244,6 +244,13 @@ internal sealed class RunningApplications : IAsyncDisposable
         return (await client.GetFromJsonAsync<JsonElement[]>("/api/exposures"))!;
     }
 
+    /// <summary>Gets one page of the orders from the OrderAccumulator API, with the given query string.</summary>
+    public async Task<JsonElement> GetOrdersAsync(string query = "")
+    {
+        using var client = _accumulator!.GetTestClient();
+        return await client.GetFromJsonAsync<JsonElement>($"/api/orders{query}");
+    }
+
     /// <summary>Reads the saved orders and the PETR4 exposure.</summary>
     public async Task<(decimal Exposure, Order[] Orders)> ReadSavedAsync()
     {

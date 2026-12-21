@@ -1,7 +1,9 @@
+using System.Globalization;
 using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using OrderAccumulator.Application.Repositories;
 using OrderAccumulator.Application.Results;
 using OrderAccumulator.Domain.Orders;
 using OrderAccumulator.Tests.Controllers;
@@ -12,26 +14,26 @@ public sealed class OpenApiDocumentTests : IDisposable
 {
     private const string DocumentRoute = "/openapi/v1.json";
     private const string ExposuresRoute = "/api/exposures";
+    private const string OrdersRoute = "/api/orders";
 
     private readonly OrderAccumulatorFactory _factory = new();
 
     [Fact]
-    public async Task GivenDevelopment_WhenGettingDocument_ThenOnlyTheExposureRouteIsDocumented()
+    public async Task GivenDevelopment_WhenGettingDocument_ThenOnlyTheExposureAndOrderRoutesAreDocumented()
     {
         var paths = (await GetDocumentAsync())["paths"]!.AsObject();
 
-        var path = Assert.Single(paths);
-        Assert.Equal(ExposuresRoute, path.Key);
-        Assert.Equal(["get"], path.Value!.AsObject().Select(operation => operation.Key));
+        Assert.Equal([ExposuresRoute, OrdersRoute], paths.Select(path => path.Key).Order(StringComparer.Ordinal));
+        Assert.All(paths, path => Assert.Equal(["get"], path.Value!.AsObject().Select(operation => operation.Key)));
     }
 
     [Theory]
     [InlineData("200", "application/json")]
     [InlineData("500", "application/problem+json")]
-    public async Task GivenDevelopment_WhenGettingDocument_ThenEachResponseHasDescriptionAndContentType(
+    public async Task GivenDevelopment_WhenGettingDocument_ThenEachExposureResponseHasDescriptionAndContentType(
         string statusCode, string contentType)
     {
-        var response = (await GetOperationAsync())["responses"]![statusCode]!;
+        var response = (await GetOperationAsync(ExposuresRoute))["responses"]![statusCode]!;
 
         Assert.False(string.IsNullOrWhiteSpace(response["description"]?.GetValue<string>()));
         var content = Assert.Single(response["content"]!.AsObject());
@@ -39,9 +41,9 @@ public sealed class OpenApiDocumentTests : IDisposable
     }
 
     [Fact]
-    public async Task GivenDevelopment_WhenGettingDocument_ThenOnlyExpectedStatusCodesAreDocumented()
+    public async Task GivenDevelopment_WhenGettingDocument_ThenOnlyExpectedExposureStatusCodesAreDocumented()
     {
-        var responses = (await GetOperationAsync())["responses"]!.AsObject();
+        var responses = (await GetOperationAsync(ExposuresRoute))["responses"]!.AsObject();
 
         Assert.Equal(["200", "500"], responses.Select(response => response.Key).Order());
     }
@@ -49,7 +51,7 @@ public sealed class OpenApiDocumentTests : IDisposable
     [Fact]
     public async Task GivenDevelopment_WhenGettingDocument_ThenSuccessIsAListOfExposuresAndFailureIsAProblem()
     {
-        var responses = (await GetOperationAsync())["responses"]!;
+        var responses = (await GetOperationAsync(ExposuresRoute))["responses"]!;
         var success = responses["200"]!["content"]!["application/json"]!["schema"]!;
         var failure = responses["500"]!["content"]!["application/problem+json"]!["schema"]!;
 
@@ -76,13 +78,18 @@ public sealed class OpenApiDocumentTests : IDisposable
         }
     }
 
-    [Fact]
-    public async Task GivenDevelopment_WhenGettingDocument_ThenSymbolIsDocumentedAsNames()
+    [Theory]
+    [InlineData("Symbol", typeof(Symbol))]
+    [InlineData("OrderSide", typeof(OrderSide))]
+    [InlineData("OrderStatus", typeof(OrderStatus))]
+    [InlineData("RejectionReason", typeof(RejectionReason))]
+    public async Task GivenDevelopment_WhenGettingDocument_ThenEnumsAreDocumentedAsTheirNamesOnly(
+        string schemaName, Type enumType)
     {
-        var symbol = (await GetDocumentAsync())["components"]!["schemas"]!["Symbol"]!;
+        var schema = (await GetDocumentAsync())["components"]!["schemas"]![schemaName]!;
 
-        Assert.Equal("string", symbol["type"]!.GetValue<string>());
-        Assert.Equal(Enum.GetNames<Symbol>(), Strings(symbol["enum"]));
+        Assert.Equal("string", schema["type"]!.GetValue<string>());
+        Assert.Equal(Enum.GetNames(enumType), Strings(schema["enum"]));
     }
 
     [Fact]
@@ -98,6 +105,116 @@ public sealed class OpenApiDocumentTests : IDisposable
         Assert.Equal(documented.Order(), item.AsObject().Select(property => property.Key).Order());
         Assert.Equal("PETR4", item["symbol"]!.GetValue<string>());
         Assert.Equal(-35_500.00m, item["currentExposure"]!.GetValue<decimal>());
+    }
+
+    [Theory]
+    [InlineData("200", "application/json", "OrderPageResponse")]
+    [InlineData("400", "application/problem+json", "ValidationProblemDetails")]
+    [InlineData("500", "application/problem+json", "ProblemDetails")]
+    public async Task GivenDevelopment_WhenGettingDocument_ThenEachOrderResponseIsDocumented(
+        string statusCode, string contentType, string schemaName)
+    {
+        var response = (await GetOperationAsync(OrdersRoute))["responses"]![statusCode]!;
+
+        Assert.False(string.IsNullOrWhiteSpace(response["description"]?.GetValue<string>()));
+        var content = Assert.Single(response["content"]!.AsObject());
+        Assert.Equal(contentType, content.Key);
+        Assert.Equal($"#/components/schemas/{schemaName}", content.Value!["schema"]!["$ref"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task GivenDevelopment_WhenGettingDocument_ThenOnlyExpectedOrderStatusCodesAreDocumented()
+    {
+        var responses = (await GetOperationAsync(OrdersRoute))["responses"]!.AsObject();
+
+        Assert.Equal(["200", "400", "500"], responses.Select(response => response.Key).Order());
+    }
+
+    [Fact]
+    public async Task GivenDevelopment_WhenGettingDocument_ThenOrderParametersAreOptionalQueryValuesWithDefaults()
+    {
+        var parameters = (await GetOperationAsync(OrdersRoute))["parameters"]!.AsArray().Select(node => node!).ToArray();
+
+        Assert.Equal(
+            ["symbol", "side", "status", "sortBy", "sortDirection", "page", "pageSize"],
+            parameters.Select(parameter => parameter["name"]!.GetValue<string>()));
+        Assert.All(parameters, parameter =>
+        {
+            Assert.Equal("query", parameter["in"]!.GetValue<string>());
+            Assert.NotEqual(true, parameter["required"]?.GetValue<bool>());
+            Assert.False(string.IsNullOrWhiteSpace(parameter["description"]?.GetValue<string>()));
+        });
+        var schemas = parameters.ToDictionary(parameter => parameter["name"]!.GetValue<string>(), parameter => parameter["schema"]!);
+        Assert.Equal("#/components/schemas/Symbol", schemas["symbol"]["$ref"]!.GetValue<string>());
+        Assert.Equal("#/components/schemas/OrderSide", schemas["side"]["$ref"]!.GetValue<string>());
+        Assert.Equal("#/components/schemas/OrderStatus", schemas["status"]["$ref"]!.GetValue<string>());
+        Assert.Equal("#/components/schemas/OrderSortBy", schemas["sortBy"]["$ref"]!.GetValue<string>());
+        Assert.Equal("processedAt", schemas["sortBy"]["default"]!.GetValue<string>());
+        Assert.Equal("desc", schemas["sortDirection"]["default"]!.GetValue<string>());
+        Assert.Equal(("integer", 1), (schemas["page"]["type"]!.GetValue<string>(), schemas["page"]["default"]!.GetValue<int>()));
+        Assert.Equal(("integer", 10), (schemas["pageSize"]["type"]!.GetValue<string>(), schemas["pageSize"]["default"]!.GetValue<int>()));
+        // The description is an attribute constant: it must keep listing the accepted sizes.
+        var pageSizeDescription = parameters.Single(parameter => parameter["name"]!.GetValue<string>() == "pageSize")
+            ["description"]!.GetValue<string>();
+        Assert.All(OrderFilter.PageSizes, size => Assert.Contains(size.ToString(CultureInfo.InvariantCulture), pageSizeDescription));
+    }
+
+    [Theory]
+    [InlineData("OrderSortBy", new[] { "processedAt", "quantity", "price", "totalValue" })]
+    [InlineData("OrderSortDirection", new[] { "desc", "asc" })]
+    public async Task GivenDevelopment_WhenGettingDocument_ThenSortValuesAreTheirParameterNames(
+        string schemaName, string[] expected)
+    {
+        var schema = (await GetDocumentAsync())["components"]!["schemas"]![schemaName]!;
+
+        Assert.Equal("string", schema["type"]!.GetValue<string>());
+        Assert.Equal(expected, Strings(schema["enum"]));
+    }
+
+    [Fact]
+    public async Task GivenDevelopment_WhenGettingDocument_ThenOrderRequiresAllFieldsWithExactNumbersAndNullableReason()
+    {
+        var schemas = (await GetDocumentAsync())["components"]!["schemas"]!;
+        var page = schemas["OrderPageResponse"]!;
+        var order = schemas["OrderResponse"]!;
+        var properties = order["properties"]!;
+
+        Assert.Equal(["items", "page", "pageSize", "totalCount", "totalPages"], Strings(page["required"]));
+        Assert.Equal("#/components/schemas/OrderResponse", page["properties"]!["items"]!["items"]!["$ref"]!.GetValue<string>());
+        Assert.Equal(
+            ["orderId", "symbol", "side", "quantity", "price", "totalValue", "exposureImpact", "status",
+                "rejectionReason", "submittedAt", "processedAt"],
+            Strings(order["required"]));
+        Assert.Equal("uuid", properties["orderId"]!["format"]!.GetValue<string>());
+        foreach (var name in new[] { "price", "totalValue", "exposureImpact" })
+        {
+            Assert.Equal("number", properties[name]!["type"]!.GetValue<string>());
+            Assert.Null(properties[name]!["format"]);
+        }
+        Assert.Equal("date-time", properties["processedAt"]!["format"]!.GetValue<string>());
+        Assert.Equal(
+            ["{\"type\":\"null\"}", "{\"$ref\":\"#/components/schemas/RejectionReason\"}"],
+            properties["rejectionReason"]!["oneOf"]!.AsArray().Select(option => option!.ToJsonString()));
+    }
+
+    [Fact]
+    public async Task GivenDocumentedSchema_WhenGettingOrders_ThenThePageAndItsItemsHaveExactlyTheDocumentedFields()
+    {
+        _factory.History = (filter, _) => Task.FromResult(new OrderHistoryResult(
+            [
+                new OrderHistoryItemResult(Guid.NewGuid(), Symbol.PETR4, OrderSide.Buy, 100, 35.50m, 3_550m, 0m,
+                    OrderStatus.Rejected, RejectionReason.ExposureLimitExceeded, DateTimeOffset.UnixEpoch,
+                    DateTimeOffset.UnixEpoch),
+            ],
+            filter.Page, filter.PageSize, 1, 1));
+        var schemas = (await GetDocumentAsync())["components"]!["schemas"]!;
+
+        var page = JsonNode.Parse(await CreateClient("Development").GetStringAsync(OrdersRoute))!.AsObject();
+
+        Assert.Equal(PropertyNames(schemas["OrderPageResponse"]!), page.Select(property => property.Key).Order());
+        Assert.Equal(
+            PropertyNames(schemas["OrderResponse"]!),
+            page["items"]!.AsArray().Single()!.AsObject().Select(property => property.Key).Order());
     }
 
     [Fact]
@@ -139,8 +256,11 @@ public sealed class OpenApiDocumentTests : IDisposable
         return JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
     }
 
-    private async Task<JsonNode> GetOperationAsync() =>
-        (await GetDocumentAsync())["paths"]![ExposuresRoute]!["get"]!;
+    private async Task<JsonNode> GetOperationAsync(string route) =>
+        (await GetDocumentAsync())["paths"]![route]!["get"]!;
+
+    private static IEnumerable<string> PropertyNames(JsonNode schema) =>
+        schema["properties"]!.AsObject().Select(property => property.Key).Order();
 
     private static string[] Strings(JsonNode? array) =>
         array!.AsArray().Select(item => item!.GetValue<string>()).ToArray();

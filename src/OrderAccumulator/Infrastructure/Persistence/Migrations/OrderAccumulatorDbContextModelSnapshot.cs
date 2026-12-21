@@ -111,6 +111,9 @@ namespace OrderAccumulator.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("Symbol");
 
+                    b.HasIndex("ProcessedAt", "Id")
+                        .HasDatabaseName("IX_Orders_ProcessedAt_Id");
+
                     b.ToTable("Orders", null, t =>
                         {
                             t.HasCheckConstraint("CK_Orders_Price", "\"Price\" BETWEEN 0.01 AND 999.99");

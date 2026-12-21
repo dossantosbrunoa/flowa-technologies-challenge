@@ -34,7 +34,7 @@ public sealed class FinancialExposure
         if (order.Symbol != Symbol)
             throw new ArgumentException($"The order is for {order.Symbol}, not {Symbol}.", nameof(order));
 
-        var value = order.Price * order.Quantity;
+        var value = order.TotalValue;
         var projected = order.Side == OrderSide.Buy ? CurrentExposure + value : CurrentExposure - value;
         if (Math.Abs(projected) > Limit)
         {
