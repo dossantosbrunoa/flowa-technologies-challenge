@@ -17,28 +17,36 @@ const EXPOSURES = [
 ]
 
 const isExposureQuery = (url: string) => url === '/api/accumulator/exposures'
+const isHistoryQuery = (url: string) => url.startsWith('/api/accumulator/orders?')
+
+const EMPTY_HISTORY = { items: [], page: 1, pageSize: 10, totalCount: 0, totalPages: 0 }
 
 /**
- * Sends order requests to the given mock and answers every exposure query with zero exposure, unless
- * exposure answers are given.
+ * Sends order requests to the given mock and answers every exposure query with zero exposure and every history
+ * query with no orders, unless answers are given.
  */
 function stubOrders(
   orders: (url: string, init: RequestInit) => Promise<Response>,
   exposures: (call: number) => Promise<Response> = async () => jsonResponse(200, EXPOSURES),
+  history: (url: string) => Promise<Response> = async () => jsonResponse(200, EMPTY_HISTORY),
 ) {
   let exposureCalls = 0
   const fetchMock = vi.fn((url: string, init: RequestInit) =>
-    isExposureQuery(url) ? exposures(exposureCalls++) : orders(url, init),
+    isExposureQuery(url) ? exposures(exposureCalls++) : isHistoryQuery(url) ? history(url) : orders(url, init),
   )
   vi.stubGlobal('fetch', fetchMock)
-  return { exposureCalls: () => fetchMock.mock.calls.filter(([url]) => isExposureQuery(url)).length }
+  return {
+    exposureCalls: () => fetchMock.mock.calls.filter(([url]) => isExposureQuery(url)).length,
+    historyUrls: () => fetchMock.mock.calls.map(([url]) => url).filter(isHistoryQuery),
+  }
 }
 
-async function fillValidOrder(user: ReturnType<typeof userEvent.setup>) {
-  await user.selectOptions(screen.getByLabelText('Símbolo'), 'PETR4')
-  await user.click(screen.getByRole('radio', { name: 'Compra' }))
-  await user.type(screen.getByLabelText('Quantidade'), '1000')
-  await user.type(screen.getByLabelText('Preço (R$)'), '3550')
+/** Fills the order form; within the order tab once the history, with labels of the same name, was opened. */
+async function fillValidOrder(user: ReturnType<typeof userEvent.setup>, scope: Pick<typeof screen, 'getByLabelText' | 'getByRole'> = screen) {
+  await user.selectOptions(scope.getByLabelText('Símbolo'), 'PETR4')
+  await user.click(scope.getByRole('radio', { name: 'Compra' }))
+  await user.type(scope.getByLabelText('Quantidade'), '1000')
+  await user.type(scope.getByLabelText('Preço (R$)'), '3550')
 }
 
 const SEND = { name: 'Enviar ordem' }
@@ -80,6 +88,7 @@ async function renderWithOrder() {
 afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
+  window.history.replaceState(null, '', '/')
 })
 
 describe('App', () => {
@@ -384,7 +393,7 @@ describe('App, exposure panel', () => {
 
   const cardOf = (symbol: string) => screen.getByRole('listitem', { name: symbol })
 
-  it('given the page, when opened, then queries the exposure once and shows every symbol above the form', async () => {
+  it('given the page, when opened, then queries the exposure once and shows every symbol below the form', async () => {
     const api = stubOrders(vi.fn())
     render(<App />)
 
@@ -393,7 +402,10 @@ describe('App, exposure panel', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Ordens e exposição' })).toBeInTheDocument()
     const panel = screen.getByRole('heading', { name: 'Exposição financeira' })
     expect(panel.compareDocumentPosition(screen.getByRole('heading', { name: 'Dados da ordem' }))).toBe(
-      Node.DOCUMENT_POSITION_FOLLOWING,
+      Node.DOCUMENT_POSITION_PRECEDING,
+    )
+    expect(panel.compareDocumentPosition(screen.getByRole('heading', { name: 'Resultado' }))).toBe(
+      Node.DOCUMENT_POSITION_PRECEDING,
     )
   })
 
@@ -494,3 +506,158 @@ describe('App, exposure panel', () => {
 function fetchCalls(filter: (url: string) => boolean) {
   return vi.mocked(fetch).mock.calls.filter(([url]) => filter(String(url))).length
 }
+
+describe('App, tabs and order history', () => {
+  const HISTORY_ITEM = {
+    orderId: ORDER_ID,
+    symbol: 'PETR4',
+    side: 'Buy',
+    quantity: 1000,
+    price: 35.5,
+    totalValue: 35500,
+    exposureImpact: 35500,
+    status: 'Accepted',
+    rejectionReason: null,
+    submittedAt: '2026-12-20T13:00:00+00:00',
+    processedAt: '2026-12-20T13:00:01+00:00',
+  }
+  const ONE_ORDER = { items: [HISTORY_ITEM], page: 1, pageSize: 10, totalCount: 1, totalPages: 1 }
+  const tab = (name: string) => screen.getByRole('tab', { name })
+
+  it('given the page, when opened, then has one main region with the tabs and both panels', () => {
+    stubOrders(vi.fn())
+    render(<App />)
+
+    const main = screen.getByRole('main')
+    expect(within(main).getByRole('tablist', { name: 'Seções' })).toBeInTheDocument()
+    expect(main.querySelectorAll('[role="tabpanel"]')).toHaveLength(2)
+  })
+
+  it('given the page, when opened, then shows the new order tab and does not read the history', async () => {
+    const api = stubOrders(vi.fn())
+    render(<App />)
+
+    expect(tab('Nova ordem')).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tabpanel', { name: 'Nova ordem' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Dados da ordem' })).toBeVisible()
+    await screen.findAllByRole('listitem')
+    expect(api.historyUrls()).toEqual([])
+  })
+
+  it('given the new order tab, when opening the history, then reads it, shows it and keeps the tab in the address', async () => {
+    const api = stubOrders(vi.fn(), undefined, async () => jsonResponse(200, ONE_ORDER))
+    const user = userEvent.setup()
+    render(<App />)
+
+    await user.click(tab('Histórico'))
+
+    expect(tab('Histórico')).toHaveAttribute('aria-selected', 'true')
+    expect(window.location.hash).toBe('#historico')
+    expect(await screen.findByRole('table')).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Dados da ordem', hidden: true })).not.toBeVisible()
+    expect(api.historyUrls()).toEqual([
+      '/api/accumulator/orders?sortBy=processedAt&sortDirection=desc&page=1&pageSize=10',
+    ])
+  })
+
+  it('given the history, when going back and opening it again, then reads it again with the same choices', async () => {
+    const api = stubOrders(vi.fn(), undefined, async () => jsonResponse(200, ONE_ORDER))
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(tab('Histórico'))
+    await screen.findByRole('table')
+    await user.selectOptions(screen.getByLabelText('Status'), 'Aceita')
+    await waitFor(() => expect(api.historyUrls()).toHaveLength(2))
+
+    await user.click(tab('Nova ordem'))
+    await user.click(tab('Histórico'))
+
+    await waitFor(() => expect(api.historyUrls()).toHaveLength(3))
+    expect(api.historyUrls()[2]).toBe(api.historyUrls()[1])
+    expect(api.historyUrls()[2]).toContain('status=Accepted')
+    expect(window.location.hash).toBe('#historico')
+  })
+
+  it('given an unknown result and typed data, when visiting the history and coming back, then nothing is lost', async () => {
+    stubApi(504)
+    const user = await renderWithOrder()
+    await user.click(screen.getByRole('button', SEND))
+    expect(await screen.findByRole('button', RESEND)).toBeInTheDocument()
+
+    await user.click(tab('Histórico'))
+    await user.click(tab('Nova ordem'))
+
+    expect(window.location.hash).toBe('#nova-ordem')
+    expect(screen.getByRole('button', RESEND)).toBeVisible()
+    expect(screen.getByLabelText('Quantidade')).toHaveValue('1000')
+    expect(screen.getByLabelText('Preço (R$)')).toHaveValue('35,50')
+  })
+
+  it('given the address of the history, when the page opens, then starts on the history', async () => {
+    window.history.replaceState(null, '', '/#historico')
+    const api = stubOrders(vi.fn(), undefined, async () => jsonResponse(200, ONE_ORDER))
+
+    render(<App />)
+
+    expect(tab('Histórico')).toHaveAttribute('aria-selected', 'true')
+    expect(await screen.findByRole('table')).toBeVisible()
+    expect(api.historyUrls()).toHaveLength(1)
+  })
+
+  it('given the page open, when the address changes to the history, then shows it', async () => {
+    stubOrders(vi.fn(), undefined, async () => jsonResponse(200, ONE_ORDER))
+    render(<App />)
+
+    act(() => {
+      window.location.hash = '#historico'
+    })
+
+    await waitFor(() => expect(tab('Histórico')).toHaveAttribute('aria-selected', 'true'))
+    expect(await screen.findByRole('table')).toBeVisible()
+  })
+
+  it('given the tabs, when moving with the keyboard, then the other tab is shown and focused', async () => {
+    stubOrders(vi.fn())
+    const user = userEvent.setup()
+    render(<App />)
+    tab('Nova ordem').focus()
+
+    await user.keyboard('{ArrowRight}')
+
+    expect(tab('Histórico')).toHaveAttribute('aria-selected', 'true')
+    expect(tab('Histórico')).toHaveFocus()
+    expect(screen.getByRole('tabpanel', { name: 'Histórico' })).toBeVisible()
+  })
+
+  it('given the history fails, when shown, then the exposure and the form still work', async () => {
+    stubOrders(
+      async () => jsonResponse(200, { orderId: ORDER_ID, status: 'Accepted', message: 'x' }),
+      undefined,
+      async () => jsonResponse(500, {}),
+    )
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(tab('Histórico'))
+    expect(await screen.findByText('Histórico indisponível no momento.')).toBeInTheDocument()
+
+    await user.click(tab('Nova ordem'))
+    const orderTab = within(screen.getByRole('tabpanel', { name: 'Nova ordem' }))
+    await fillValidOrder(user, orderTab)
+    await user.click(orderTab.getByRole('button', SEND))
+
+    expect(await orderTab.findByText('Aceita')).toBeInTheDocument()
+    expect(screen.queryByText('Exposição indisponível no momento.')).not.toBeInTheDocument()
+  })
+
+  it('given the exposure fails, when opening the history, then the history is shown', async () => {
+    stubOrders(vi.fn(), async () => jsonResponse(500, {}), async () => jsonResponse(200, ONE_ORDER))
+    const user = userEvent.setup()
+    render(<App />)
+    expect(await screen.findByText('Exposição indisponível no momento.')).toBeInTheDocument()
+
+    await user.click(tab('Histórico'))
+
+    expect(await screen.findByRole('table')).toBeVisible()
+    expect(screen.queryByText('Histórico indisponível no momento.')).not.toBeInTheDocument()
+  })
+})

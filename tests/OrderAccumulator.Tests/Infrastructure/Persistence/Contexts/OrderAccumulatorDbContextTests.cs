@@ -19,6 +19,25 @@ public sealed class OrderAccumulatorDbContextTests(PostgresFixture postgres) : I
     public Task DisposeAsync() => Task.CompletedTask;
 
     [Fact]
+    public async Task GivenMigratedDatabase_WhenReadingOrderIndexes_ThenTheyMatchTheApprovedModel()
+    {
+        await using var context = CreateContext();
+
+        var indexes = await context.Database.SqlQuery<string>($"""
+            SELECT indexdef AS "Value" FROM pg_indexes WHERE tablename = 'Orders' ORDER BY indexname
+            """).ToListAsync();
+
+        Assert.Equal(
+            [
+                """CREATE UNIQUE INDEX "IX_Orders_ClOrdId" ON public."Orders" USING btree ("ClOrdId")""",
+                """CREATE INDEX "IX_Orders_ProcessedAt_Id" ON public."Orders" USING btree ("ProcessedAt", "Id")""",
+                """CREATE INDEX "IX_Orders_Symbol" ON public."Orders" USING btree ("Symbol")""",
+                """CREATE UNIQUE INDEX "PK_Orders" ON public."Orders" USING btree ("Id")""",
+            ],
+            indexes);
+    }
+
+    [Fact]
     public async Task GivenMigratedDatabase_WhenReadingColumns_ThenTheyMatchTheApprovedModel()
     {
         await using var context = CreateContext();

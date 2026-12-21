@@ -1,4 +1,5 @@
 using System.Globalization;
+using OrderAccumulator.Domain.Exposures;
 using OrderAccumulator.Domain.Orders;
 
 namespace OrderAccumulator.Tests.Domain.Orders;
@@ -75,6 +76,44 @@ public class OrderTests
         Symbol symbol, OrderSide side, int quantity, string price) =>
         Assert.False(TestOrders.Create(Symbol.PETR4, OrderSide.Buy, 100, 35.50m)
             .HasSameTerms(TestOrders.Create(symbol, side, quantity, Parse(price))));
+
+    [Fact]
+    public void GivenUnprocessedOrder_WhenReadingItsValues_ThenTotalIsPriceTimesQuantityAndImpactIsZero()
+    {
+        var order = TestOrders.Create(quantity: Order.MaxQuantity, price: Order.MaxPrice);
+
+        Assert.Equal(99_998_000.01m, order.TotalValue);
+        Assert.Equal(0m, order.ExposureImpact);
+    }
+
+    [Theory]
+    [InlineData(OrderSide.Buy, 3_550)]
+    [InlineData(OrderSide.Sell, -3_550)]
+    public void GivenAcceptedOrder_WhenReadingItsImpact_ThenItIsTheTotalWithTheSignOfItsSide(
+        OrderSide side, decimal expected)
+    {
+        var order = TestOrders.Create(side: side, quantity: 100, price: 35.50m);
+
+        new FinancialExposure(order.Symbol, TestOrders.SubmittedAt).Process(order, TestOrders.SubmittedAt);
+
+        Assert.Equal(OrderStatus.Accepted, order.Status);
+        Assert.Equal(3_550m, order.TotalValue);
+        Assert.Equal(expected, order.ExposureImpact);
+    }
+
+    [Fact]
+    public void GivenRejectedOrder_WhenReadingItsImpact_ThenItIsZeroButTheTotalRemains()
+    {
+        var exposure = new FinancialExposure(Symbol.PETR4, TestOrders.SubmittedAt);
+        exposure.Process(TestOrders.Create(quantity: Order.MaxQuantity, price: Order.MaxPrice), TestOrders.SubmittedAt);
+        var order = TestOrders.Create(quantity: Order.MaxQuantity, price: Order.MaxPrice);
+
+        exposure.Process(order, TestOrders.SubmittedAt);
+
+        Assert.Equal(OrderStatus.Rejected, order.Status);
+        Assert.Equal(99_998_000.01m, order.TotalValue);
+        Assert.Equal(0m, order.ExposureImpact);
+    }
 
     private static void AssertInvalid(
         InvalidOrderReason expected,

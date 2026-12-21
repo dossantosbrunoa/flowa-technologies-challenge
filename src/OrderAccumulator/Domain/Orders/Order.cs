@@ -49,6 +49,17 @@ public sealed class Order
     /// <summary>Null until the order is processed.</summary>
     public DateTimeOffset? ProcessedAt { get; private set; }
 
+    /// <summary>Price × quantity, whatever the decision.</summary>
+    public decimal TotalValue => Price * Quantity;
+
+    /// <summary>
+    /// How much the order changed the exposure of its symbol: the total value, positive for an accepted buy and
+    /// negative for an accepted sell; zero while unprocessed or when rejected.
+    /// </summary>
+    public decimal ExposureImpact => Status == OrderStatus.Accepted
+        ? Side == OrderSide.Buy ? TotalValue : -TotalValue
+        : 0m;
+
     /// <summary>
     /// Creates an order with a new identifier. Returns false, with the first reason found, when the values break a
     /// business restriction.
