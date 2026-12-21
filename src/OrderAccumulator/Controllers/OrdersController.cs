@@ -1,8 +1,8 @@
 using System.ComponentModel;
 using Microsoft.AspNetCore.Mvc;
-using OrderAccumulator.Application.Repositories;
+using OrderAccumulator.Application.Queries;
 using OrderAccumulator.Application.Results;
-using OrderAccumulator.Application.Services;
+using OrderAccumulator.Application.Services.Interfaces;
 using OrderAccumulator.Controllers.Binding;
 using OrderAccumulator.Controllers.Contracts;
 using OrderAccumulator.Domain.Orders;

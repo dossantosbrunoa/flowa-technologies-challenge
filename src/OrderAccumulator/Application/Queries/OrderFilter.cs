@@ -1,6 +1,6 @@
 using OrderAccumulator.Domain.Orders;
 
-namespace OrderAccumulator.Application.Repositories;
+namespace OrderAccumulator.Application.Queries;
 
 /// <summary>
 /// Which processed orders to list and how: optional filters (null means any), the sort and the page, counted from 1.

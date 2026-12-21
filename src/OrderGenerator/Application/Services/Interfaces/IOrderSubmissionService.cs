@@ -1,7 +1,7 @@
 using OrderGenerator.Application.Results;
 using OrderGenerator.Domain.Orders;
 
-namespace OrderGenerator.Application.Services;
+namespace OrderGenerator.Application.Services.Interfaces;
 
 /// <summary>
 /// Creates an order and submits it for processing. The idempotency key, chosen by the client, becomes the

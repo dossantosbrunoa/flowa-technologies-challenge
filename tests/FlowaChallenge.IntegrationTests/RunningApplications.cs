@@ -13,6 +13,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using OrderAccumulator.Application.Results;
 using OrderAccumulator.Application.Services;
+using OrderAccumulator.Application.Services.Interfaces;
 using OrderAccumulator.Controllers.Extensions;
 using OrderAccumulator.Domain.Orders;
 using OrderAccumulator.Infrastructure.Extensions;

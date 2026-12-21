@@ -4,19 +4,43 @@ Duas aplicações C# independentes que trocam ordens via FIX 4.4: o OrderGenerat
 
 >  This is a challenge by [Coodesh](https://coodesh.com/)
 
+## Início rápido
+
+Requer somente Docker com Docker Compose: as imagens trazem o .NET, o Node e o PostgreSQL. Na raiz do repositório:
+
+```bash
+docker compose up --build
+```
+
+Quando o log mostrar `FIX session ... logged on`, abra http://localhost:5173 e envie uma compra de 1000 PETR4 a 35,50: o resultado é "Aceita", e o painel abaixo do formulário passa a mostrar a exposição de PETR4 (R$ 35.500,00, se ela estava zerada). Para ver uma rejeição por limite, siga [Ver o limite de exposição](#ver-o-limite-de-exposição).
+
+Para encerrar: `Ctrl+C` e `docker compose down`, que mantém as ordens gravadas (`docker compose down -v` apaga as ordens e as sessões FIX). Mais detalhes em [Execução](#execução); build e testes em [Build e testes](#build-e-testes).
+
+### Serviços iniciados individualmente
+
+Sem as imagens das aplicações, com recarga mais rápida durante o desenvolvimento. Requer o .NET SDK 10, o Node.js e o Docker (só para o PostgreSQL), nas versões de [Pré-requisitos](#pré-requisitos); cada aplicação em um terminal, na raiz do repositório, encerrando com `Ctrl+C`:
+
+```bash
+docker compose -f compose.yaml -f compose.local-db.yaml up -d postgres   # PostgreSQL em 127.0.0.1:5432
+dotnet run --project src/OrderAccumulator                                # http://localhost:5078
+dotnet run --project src/OrderGenerator                                  # http://localhost:5077
+cd src/OrderGenerator.Web && npm ci && npm run dev                       # http://localhost:5173
+```
+
+O PostgreSQL é o mesmo da execução com Compose (mesmo volume): as ordens gravadas aparecem nas duas formas, e `docker compose down -v` apaga as de ambas. Não use junto com o Compose completo: os dois usam as portas 5077, 5078 e 5173. Detalhes em [Execução individual](#execução-individual) e [Frontend](#frontend).
+
 ## Estado atual
 
 A ordem sai do formulário, é enviada ao OrderAccumulator como **NewOrderSingle** e a resposta (**ExecutionReport**) aparece na página. Abaixo do formulário, a página mostra a exposição gravada de cada símbolo, e uma segunda aba lista as ordens avaliadas, ambas consultadas no OrderAccumulator.
 
 **Regra financeira:** a exposição de cada símbolo é a soma de preço × quantidade das compras aceitas menos a das vendas aceitas. O limite é de R$ 100.000.000 por símbolo, em valor absoluto: uma ordem que levaria a exposição além dele é rejeitada e não é contabilizada; atingir exatamente o limite é permitido. A quantidade de uma ordem aceita é contabilizada por inteiro (ver `docs/ARCHITECTURE.md`).
 
-
 - OrderGenerator: aplicação ASP.NET Core que expõe `GET /health` (retorna `Healthy`) e `POST /api/orders`, que valida a ordem, identificada por uma chave do cliente (`Idempotency-Key`), envia-a ao OrderAccumulator via FIX e aguarda a resposta por até 10 s.
 - OrderGenerator.Web: frontend React com formulário de nova ordem que consome `POST /api/orders` e apresenta o resultado (aceita, rejeitada com o motivo, dados inválidos, indisponível, resultado desconhecido ou falha). Quando não se sabe o resultado, permite reenviar a mesma ordem sem risco de duplicá-la. Um painel mostra a exposição de cada símbolo, consumindo `GET /api/exposures` do OrderAccumulator, e é atualizado ao abrir a página e após cada envio ou reenvio. A aba "Histórico" lista as ordens avaliadas, consumindo `GET /api/orders` do OrderAccumulator, com filtros, ordenação e paginação.
-- Documentação das duas APIs com OpenAPI e Swagger UI (somente em Development).
 - OrderAccumulator: aplicação ASP.NET Core que aceita a sessão FIX (acceptor), avalia cada NewOrderSingle e responde com um ExecutionReport `New` ou `Rejected`. Ordens com símbolo, lado, tipo, quantidade ou preço não suportados são sempre rejeitadas. Expõe também, somente leitura, `GET /api/exposures`, com a exposição gravada de cada símbolo, e `GET /api/orders`, com as ordens avaliadas, paginadas.
 - Persistência: o OrderAccumulator grava em PostgreSQL as ordens avaliadas e a exposição de cada símbolo, na mesma transação. Os dados são mantidos quando as aplicações reiniciam.
 - Sessão FIX: o OrderGenerator (initiator) conecta-se ao OrderAccumulator (acceptor) via QuickFIX/n. Cada aplicação inicia sem depender da outra; o initiator tenta conectar a cada 5 s até conseguir e reconecta sozinho após quedas. Ao encerrar, cada lado envia Logout antes de desconectar. A sessão é guardada em disco: depois de uma queda ou reinício, as mensagens que faltaram são pedidas e reenviadas pelo próprio protocolo, e uma ordem reenviada não é contabilizada duas vezes (ver [Recuperação após falhas](#recuperação-após-falhas)).
+- Documentação das duas APIs com OpenAPI e Swagger UI (somente em Development).
 
 ## Tecnologias
 
@@ -170,6 +194,8 @@ Sobe quatro serviços: `postgres` (banco do OrderAccumulator), `orderaccumulator
 A sessão FIX usa a rede interna do compose (`ordergenerator` conecta em `orderaccumulator:9878`); a porta 9878 e a do PostgreSQL não são publicadas no host. O OrderAccumulator espera o banco ficar pronto, aplica as migrations e só então aceita a sessão FIX. Os logs de cada serviço (`docker compose logs ordergenerator`) mostram o Logon e o Logout da sessão.
 
 Na primeira inicialização, o log do `orderaccumulator` mostra um `fail` do Entity Framework Core ao consultar `__EFMigrationsHistory`. É esperado: a tabela ainda não existe e é criada em seguida (`Database ready: migrations applied`).
+
+Sempre que os serviços sobem, o `ordergenerator` inicia antes do `orderaccumulator`, que espera o banco. Até lá, o log do `ordergenerator` mostra, a cada tentativa de conexão, um `fail` do QuickFIX/n, como `Name or service not known` enquanto o nome do serviço ainda não existe na rede do Compose. A conexão é feita sozinha em seguida (`logged on`).
 
 A senha do banco tem um valor padrão, apenas para desenvolvimento. Para trocá-la, defina `POSTGRES_PASSWORD` antes de criar o volume, pois o PostgreSQL só a aplica na criação, e mantenha a variável definida nas execuções seguintes.
 

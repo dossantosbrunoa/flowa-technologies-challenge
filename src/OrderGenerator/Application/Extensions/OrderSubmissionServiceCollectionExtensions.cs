@@ -1,5 +1,6 @@
 using OrderGenerator.Application.Gateways;
 using OrderGenerator.Application.Services;
+using OrderGenerator.Application.Services.Interfaces;
 
 namespace OrderGenerator.Application.Extensions;
 

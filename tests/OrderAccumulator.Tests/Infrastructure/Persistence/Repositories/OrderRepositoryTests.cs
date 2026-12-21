@@ -1,5 +1,5 @@
 using Microsoft.EntityFrameworkCore;
-using OrderAccumulator.Application.Repositories;
+using OrderAccumulator.Application.Queries;
 using OrderAccumulator.Domain.Orders;
 using OrderAccumulator.Infrastructure.Persistence.Contexts;
 using OrderAccumulator.Infrastructure.Persistence.Repositories;

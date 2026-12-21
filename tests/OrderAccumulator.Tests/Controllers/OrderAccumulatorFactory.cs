@@ -3,12 +3,12 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using OrderAccumulator.Application.Repositories;
+using OrderAccumulator.Application.Queries;
 using OrderAccumulator.Application.Results;
-using OrderAccumulator.Application.Services;
+using OrderAccumulator.Application.Services.Interfaces;
 using OrderAccumulator.Infrastructure.Fix.Sessions;
 using OrderAccumulator.Infrastructure.Persistence.Initialization;
-using OrderAccumulator.Tests.Application.Services;
+using OrderAccumulator.Tests.Application.Services.Interfaces;
 
 namespace OrderAccumulator.Tests.Controllers;
 

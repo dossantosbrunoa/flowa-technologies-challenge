@@ -1,6 +1,7 @@
 using System.Data;
 using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
+using OrderAccumulator.Application.Queries;
 using OrderAccumulator.Application.Repositories;
 using OrderAccumulator.Domain.Orders;
 using OrderAccumulator.Infrastructure.Persistence.Contexts;

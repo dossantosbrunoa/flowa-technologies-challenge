@@ -1,5 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
-using OrderAccumulator.Application.Services;
+using OrderAccumulator.Application.Services.Interfaces;
 using OrderAccumulator.Controllers.Contracts;
 
 namespace OrderAccumulator.Controllers;

@@ -3,7 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using OrderAccumulator.Application.Extensions;
 using OrderAccumulator.Application.Results;
-using OrderAccumulator.Application.Services;
+using OrderAccumulator.Application.Services.Interfaces;
 using OrderAccumulator.Domain.Orders;
 using OrderAccumulator.Infrastructure.Extensions;
 using OrderAccumulator.Infrastructure.Persistence.Repositories;
